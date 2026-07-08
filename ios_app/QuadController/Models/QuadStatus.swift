@@ -34,6 +34,17 @@ public struct BatteryStatusData {
   let status: BatteryStatus   // 1 byte (UInt8)
 }
 
+// Coarse flight-controller stage, decoded from the DeviceStatusUpdate
+// telemetry event (raw values match DeviceTelemetryStatus in TelemetryEvent.h)
+public enum DroneStage: UInt8 {
+  case initializing = 0
+  case waitingForStillness = 1
+  case gyroCalibrating = 2
+  case calibrationInterrupted = 3
+  case ready = 4
+  case emergency = 5
+}
+
 public class QuadStatus : ObservableObject {
   @Published var rssi : Double?
   @Published var connected = false
@@ -56,7 +67,8 @@ public class QuadStatus : ObservableObject {
   @Published var loopUpdateRateHz : UInt64?
   @Published var imuUpdateRateHz : UInt64?
   @Published var gpsData : GPSData?
-  
+  @Published var droneStage : DroneStage?
+
   public weak var armStatusListener : ArmStatusListener?
   
   private func parseNumericArray<T : Numeric>(withData data : Data, count: Int) -> [T]?
@@ -256,6 +268,24 @@ public class QuadStatus : ObservableObject {
             fixQuality: fixQuality
           )
         }
+        break
+      case .EPOUploadStatus:
+        // {status: u8 (EPOUploadTelemetryStatus), ackedRecords: u8, totalRecords: u8}
+        guard payload.count >= 3 else {
+          print("ERROR: Received invalid \(type) update - insufficient data")
+          return
+        }
+        let statusByte = payload[payload.startIndex]
+        let acked = payload[payload.startIndex + 1]
+        let total = payload[payload.startIndex + 2]
+        GPSController.shared.handleFirmwareEPOStatus(statusByte: statusByte, ackedRecords: acked, totalRecords: total)
+        break
+      case .DeviceStatusUpdate:
+        guard !payload.isEmpty else {
+          print("ERROR: Received invalid \(type) update - insufficient data")
+          return
+        }
+        self.droneStage = DroneStage(rawValue: payload[payload.startIndex])
         break
       default:
         print("ERROR: Received invalid \(type) update case")

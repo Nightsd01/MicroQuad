@@ -10,7 +10,15 @@
 PIDController::PIDController(DebugHelper *helper)
 {
   _helper = helper;
+  reset();
+}
+
+void PIDController::reset()
+{
   _firstRun = true;
+  _integral = 0.0;
+  _previousError = 0.0;
+  _previousTimeSeconds = 0.0;
 }
 
 double PIDController::computeOutput(const gains_t &gains, double current, double set, double timeSeconds)

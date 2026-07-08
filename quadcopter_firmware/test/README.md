@@ -57,6 +57,7 @@ test/
 ├── README.md                       # This file
 └── build/                          # Generated build directory
     ├── median_filter_tests         # MedianFilter test executable
+    ├── ekf_tests                   # ExtendedKalmanFilter test executable
 ```
 
 The tests reference the original source files in `../main/Filters/` - **no duplication needed!**
@@ -103,6 +104,33 @@ The tests reference the original source files in `../main/Filters/` - **no dupli
 - ✅ Many delayed removals stress test
 
 **Total MedianFilter Tests: 23 comprehensive test cases organized in 7 test suites**
+
+### ExtendedKalmanFilter Tests (Organized by Test Suites)
+
+These are *functional* tests of the sensor fusion: a static (or climbing) vehicle at a
+known attitude is simulated, physically consistent sensor data is fed at realistic rates
+(IMU 1 kHz, mag 200 Hz, baro 100 Hz, rangefinder 20 Hz), and the filter state is checked
+against the simulated truth.
+
+**EKFAttitudeTests:**
+- ✅ Yaw converges to the magnetic heading when level
+- ✅ Yaw-only mag update does not corrupt roll/pitch when tilted (regression test for the
+  old 3-axis mag update, which leaked yaw error into roll/pitch whenever the vehicle tilted)
+
+**EKFAltitudeFusionTests:**
+- ✅ Rangefinder dominates the barometer below the 4m ceiling, and the baro-vs-range
+  disagreement is absorbed by the barometer bias state
+- ✅ Physical climb through the 4m ceiling: barometer (minus its learned bias) carries
+  altitude once the rangefinder drops out
+
+**EKFRobustnessTests:**
+- ✅ Magnetometer samples with distorted field magnitude are rejected
+- ✅ Accelerometer update is skipped during high acceleration (gravity-model gate)
+- ✅ predict() clamps a pathologically large dt (scheduler hiccup protection)
+- ✅ Magnetometer update is skipped near gimbal lock (pitch ±90°, yaw unobservable)
+- ✅ Covariance stays symmetric, positive on the diagonal, and finite after a long run
+
+**Total ExtendedKalmanFilter Tests: 9 functional tests organized in 3 test suites**
 
 ## Google Test Assertions
 

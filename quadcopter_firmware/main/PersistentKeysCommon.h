@@ -23,4 +23,8 @@ const std::string PID_CONSTANTS_PREFIX = "PID_";
 const std::string MAG_HARD_IRON_OFFSETS = "HARD_IRON_OFSTS";
 const std::string MAG_SOFT_IRON_OFFSETS = "SOFT_IRON_OFSTS";
 
+// Average body-frame gravity direction (3 floats, g units) measured at rest
+// on a known-level surface; defines the fine level trim
+const std::string LEVEL_TRIM_GRAVITY = "LEVEL_TRIM_GRAV";
+
 };  // namespace PersistentKeysCommon

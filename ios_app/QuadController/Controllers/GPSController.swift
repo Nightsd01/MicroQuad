@@ -41,12 +41,23 @@ struct GPSStartupFixHeader {
     }
 }
 
+/// End-to-end QEPO assist status shown in the UI.
+/// .confirmed means the quadcopter's GPS module acknowledged every EPO
+/// record - not merely that the bytes left the phone.
+enum QEPOState {
+    case undetermined       // no attempt yet / reset on disconnect
+    case downloading        // fetching QEPO from MediaTek
+    case uploading          // transmitting to drone / drone applying to GPS module
+    case confirmed          // firmware reported all records ACKed by the L96
+    case failed             // download, transmit, or module-side application failed
+}
+
 // MARK: - GPS Controller
 
 class GPSController: NSObject, ObservableObject {
-    
+
     static let shared = GPSController()
-    
+
     // MARK: - Published Properties
     @Published var currentLocation: CLLocation?
     @Published var authorizationStatus: CLAuthorizationStatus = .notDetermined
@@ -55,6 +66,7 @@ class GPSController: NSObject, ObservableObject {
     @Published var ephemerisData: MTKEphemerisData?
     @Published var errorMessage: String?
     @Published var downloadProgress: Double = 0.0
+    @Published var qepoState: QEPOState = .undetermined
     
     // MARK: - Private Properties
     private let locationManager = CLLocationManager()
@@ -63,14 +75,17 @@ class GPSController: NSObject, ObservableObject {
     private var hasAttemptedDownload = false  // Track if we've already tried downloading
     private var bleController: BLEController?  // Reference to BLE controller for transmission
     private var hasTransmittedEphemeris = false  // Track if we've already sent data to current connection
+    private var qepoConfirmationWatchdog: Timer?  // fails the state if firmware never confirms
     
     // MediaTek QEPO server URLs for Unified QEPO (6-hour validity)
-    // QG_R.DAT contains GPS + GLONASS data for quick startup
+    // QG_R.DAT contains GPS + GLONASS data for quick startup.
+    // NOTE (2026-07): epodownload.mediatek.com returns 403 (dead);
+    // wepodownload.mediatek.com works and serves HTTPS - listed first.
     private let mtkQEPOServers = [
-        "http://epodownload.mediatek.com/QG_R.DAT",     // GPS + GLONASS QEPO (primary)
-        "http://wepodownload.mediatek.com/QG_R.DAT",    // GPS + GLONASS QEPO (alternate)
-        "http://epodownload.mediatek.com/QGPS.DAT",     // GPS-only QEPO (fallback)
-        "http://wepodownload.mediatek.com/QGPS.DAT"     // GPS-only QEPO (fallback alternate)
+        "https://wepodownload.mediatek.com/QG_R.DAT",   // GPS + GLONASS QEPO (primary)
+        "https://epodownload.mediatek.com/QG_R.DAT",    // GPS + GLONASS QEPO (alternate)
+        "https://wepodownload.mediatek.com/QGPS.DAT",   // GPS-only QEPO (fallback)
+        "https://epodownload.mediatek.com/QGPS.DAT"     // GPS-only QEPO (fallback alternate)
     ]
     
     // Quectel's AGPS server (requires authentication in production)
@@ -130,29 +145,35 @@ class GPSController: NSObject, ObservableObject {
         isDownloadingEphemeris = true
         errorMessage = nil
         downloadProgress = 0.0
-        
+        setQEPOState(.downloading)
+
         Task {
             do {
                 // Try primary MTK QEPO server first
                 let ephemeris = try await fetchMTKQEPOData()
-                
+
                 await MainActor.run {
                     self.ephemerisData = ephemeris
                     self.lastEphemerisUpdate = Date()
                     self.isDownloadingEphemeris = false
                     self.downloadProgress = 1.0
-                    
+
+                    // Downloaded but not yet delivered to the drone; the
+                    // transmit path promotes this to .uploading if it fires
+                    self.qepoState = .undetermined
+
                     // Check if we should transmit immediately
                     self.onEphemerisDownloadComplete()
                 }
-                
+
                 print("Successfully downloaded QEPO data: \(ephemeris.epoData.count) bytes")
-                
+
             } catch {
                 await MainActor.run {
                     self.errorMessage = "Failed to download QEPO data: \(error.localizedDescription)"
                     self.isDownloadingEphemeris = false
                     self.downloadProgress = 0.0
+                    self.qepoState = .failed
                 }
             }
         }
@@ -193,34 +214,11 @@ class GPSController: NSObject, ObservableObject {
         return ephemerisData?.epoData
     }
     
-    /// Generates PMTK commands to send QEPO data to L96-M33
-    func generatePMTKCommands(for epoData: Data) -> [String] {
-        var commands: [String] = []
-        
-        // PMTK command to clear existing EPO/QEPO data
-        commands.append("$PMTK127*36")
-        
-        // Split QEPO data into chunks (L96 can handle up to 2KB per command)
-        let chunkSize = 1024  // 1KB chunks for safety
-        let chunks = stride(from: 0, to: epoData.count, by: chunkSize).map {
-            Array(epoData[$0..<min($0 + chunkSize, epoData.count)])
-        }
-        
-        // Generate PMTK commands for each chunk
-        // Note: Using PMTK721 for QEPO data upload
-        for (index, chunk) in chunks.enumerated() {
-            let hexString = chunk.map { String(format: "%02X", $0) }.joined()
-            let command = "$PMTK721,\(index),\(chunk.count),\(hexString)"
-            let checksum = calculateNMEAChecksum(for: command)
-            commands.append("\(command)*\(checksum)")
-        }
-        
-        // Command to enable EPO/QEPO
-        commands.append("$PMTK313,1*2E")
-        
-        return commands
-    }
-    
+    // NOTE: PMTK command generation lives in the firmware (GPSService), which
+    // implements the spec-exact Host EPO sequence: PMTK740 (time), PMTK741
+    // (position), then one PMTK721 per 72-byte satellite record, each
+    // serialized on its PMTK001 ACK. The app only ships the raw QEPO bytes.
+
     // MARK: - Private Methods
     
     private func setupLocationManager() {
@@ -335,19 +333,6 @@ class GPSController: NSObject, ObservableObject {
         return data.count <= 50000  // QEPO should not exceed 50KB
     }
     
-    /// Calculates NMEA checksum for PMTK commands
-    private func calculateNMEAChecksum(for command: String) -> String {
-        var checksum: UInt8 = 0
-        
-        // Skip the $ and calculate XOR of all bytes between $ and *
-        let commandData = command.dropFirst()  // Remove $
-        
-        for byte in commandData.utf8 {
-            checksum ^= byte
-        }
-        
-        return String(format: "%02X", checksum)
-    }
 }
 
 // MARK: - CLLocationManagerDelegate
@@ -374,17 +359,25 @@ extension GPSController: CLLocationManagerDelegate {
     
     func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
         guard let location = locations.last else { return }
-        
-        // Only update if the location is recent and accurate enough
+
+        // Loose gate on purpose: per Quectel's AGNSS note the reference
+        // position only needs to be within 30 km, so even a coarse indoor
+        // WiFi fix is plenty. A strict (<50m) gate silently starved the
+        // whole quick-start pipeline indoors.
         let locationAge = Date().timeIntervalSince(location.timestamp)
-        if locationAge < 5.0 && location.horizontalAccuracy < 50 {
+        if locationAge < 60.0 && location.horizontalAccuracy >= 0 && location.horizontalAccuracy < 500 {
             currentLocation = location
-            
-            // Automatically download ephemeris data once if we haven't already
-            if !hasAttemptedDownload && shouldUpdateEphemerisData() {
-                print("First valid location received, downloading ephemeris data")
+
+            // Download ephemeris if we've never succeeded (covers first run
+            // AND a failed earlier attempt, e.g. no internet at launch)
+            if (!hasAttemptedDownload || !isQEPODataValid()) && !isDownloadingEphemeris {
+                print("Valid location received, downloading ephemeris data")
                 downloadEphemerisData()
             }
+
+            // If the drone connected before we had a location, the .ready
+            // trigger already fired and gave up - retry now that we qualify
+            checkAndTransmitEphemerisData()
         }
     }
     
@@ -457,7 +450,9 @@ extension GPSController {
         case .disconnected:
             // Reset transmission flag for next connection
             hasTransmittedEphemeris = false
-            
+            setQEPOState(.undetermined)
+            cancelQEPOConfirmationWatchdog()
+
         default:
             break
         }
@@ -504,16 +499,73 @@ extension GPSController {
         print("Total payload: 24 bytes header + \(epoData.count) bytes QEPO = \(fullData.count) bytes")
         
         hasTransmittedEphemeris = true
-        
+        setQEPOState(.uploading)
+        startQEPOConfirmationWatchdog()
+
         bleController.transmitLargeDataBlob(.GPSStartupFixData, fullData) { [weak self] error in
             if let error = error {
                 print("Failed to transmit GPS ephemeris data: \(error)")
                 // Reset flag on failure so we can retry
                 self?.hasTransmittedEphemeris = false
+                self?.setQEPOState(.failed)
+                self?.cancelQEPOConfirmationWatchdog()
             } else {
                 print("Successfully transmitted GPS ephemeris data to ESP32")
-                // Keep the flag set - we've successfully sent it for this connection
+                // Keep the flag set - we've successfully sent it for this
+                // connection. Stay in .uploading: the green check requires
+                // the firmware's confirmation that the GPS module ACKed
+                // every record (EPOUploadStatus telemetry).
             }
+        }
+    }
+
+    // MARK: - QEPO state plumbing
+
+    /// Called from telemetry when the firmware reports EPO upload progress.
+    /// statusByte is EPOUploadTelemetryStatus from TelemetryEvent.h.
+    func handleFirmwareEPOStatus(statusByte: UInt8, ackedRecords: UInt8, totalRecords: UInt8) {
+        print("Firmware EPO status: \(statusByte) (\(ackedRecords)/\(totalRecords) records)")
+        switch statusByte {
+        case 1:  // Applying - drone is feeding records to the GPS module
+            setQEPOState(.uploading)
+        case 2:  // Succeeded - every record ACKed by the L96
+            setQEPOState(.confirmed)
+            cancelQEPOConfirmationWatchdog()
+        case 3:  // Failed
+            setQEPOState(.failed)
+            cancelQEPOConfirmationWatchdog()
+        default:
+            break
+        }
+    }
+
+    private func setQEPOState(_ state: QEPOState) {
+        DispatchQueue.main.async {
+            if self.qepoState != state {
+                self.qepoState = state
+            }
+        }
+    }
+
+    /// If the firmware never confirms (or denies) the upload, fail the
+    /// indicator rather than showing an eternal spinner
+    private func startQEPOConfirmationWatchdog() {
+        DispatchQueue.main.async {
+            self.qepoConfirmationWatchdog?.invalidate()
+            self.qepoConfirmationWatchdog = Timer.scheduledTimer(withTimeInterval: 30.0, repeats: false) { [weak self] _ in
+                guard let self = self else { return }
+                if self.qepoState == .uploading {
+                    print("QEPO confirmation watchdog fired - no firmware verdict within 30s")
+                    self.qepoState = .failed
+                }
+            }
+        }
+    }
+
+    private func cancelQEPOConfirmationWatchdog() {
+        DispatchQueue.main.async {
+            self.qepoConfirmationWatchdog?.invalidate()
+            self.qepoConfirmationWatchdog = nil
         }
     }
     

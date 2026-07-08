@@ -82,13 +82,23 @@ void GPSQuickStartupController::_registerL2CAPListener()
 
     // Defer heavy serial writes to the main scheduler to keep BLE responsive
     AsyncController::main.executePossiblySync([this, epoCopy, epoSize, latitude, longitude, timestampSecs]() {
+      // On acceptance GPSService takes ownership of epoCopy and frees it when
+      // the (multi-second, non-blocking) upload completes. Freeing it here
+      // while the upload was still reading it was a use-after-free.
+      bool accepted = false;
       if (_gpsService) {
-        _gpsService->applyQuickStartupEphemeris(epoCopy, epoSize, latitude, longitude, timestampSecs);
-        LOG_INFO("GPSQuickStartupController: quick-start data applied by GPSService");
+        accepted = _gpsService->applyQuickStartupEphemeris(epoCopy, epoSize, latitude, longitude, timestampSecs);
+        if (accepted) {
+          LOG_INFO("GPSQuickStartupController: quick-start data handed off to GPSService");
+        } else {
+          LOG_ERROR("GPSQuickStartupController: GPSService rejected quick-start data");
+        }
       } else {
         LOG_ERROR("GPSQuickStartupController: GPSService is null; dropping EPO data");
       }
-      free(epoCopy);
+      if (!accepted) {
+        free(epoCopy);
+      }
     });
   });
 }

@@ -7,6 +7,7 @@
 #include <algorithm>  // for std::min
 
 #include "Logger.h"
+#include "TelemetryEvent.h"  // EPOUploadTelemetryStatus values
 
 // ---------- small UTC helper (no dependencies) ----------
 namespace
@@ -88,17 +89,69 @@ GPSService::GPSService(int rxPin, int txPin, GPSCallback callback)
       _lastDataReceivedMs(0),
       _connectionCheckIntervalMs(0)
 {
+  _lastFix.hdop = 99.9f;  // "no fix" rather than a perfect-looking 0.0
+  _effRxPin = rxPin;
+  _effTxPin = txPin;
+  _gpsSatsInView.begin(_gps, "GPGSV", 3);
+  _glonassSatsInView.begin(_gps, "GLGSV", 3);
 }
 
-GPSService::~GPSService() { _gpsSerial.end(); }
+GPSService::~GPSService()
+{
+  if (_epoUpload.data != nullptr) {
+    free(_epoUpload.data);
+    _epoUpload.data = nullptr;
+  }
+  _gpsSerial.end();
+}
+
+void GPSService::_logPinLevelDiagnostic(int pin)
+{
+  // A powered L96 drives its TX HIGH at UART idle. A driven line reads the
+  // same against both internal pulls; a floating line (module unpowered /
+  // wire not connected) follows the pull direction.
+  auto sampleHighCount = [&](uint8_t pinModeValue) {
+    pinMode(pin, pinModeValue);
+    delay(2);
+    int high = 0;
+    for (int i = 0; i < 16; ++i) {
+      if (digitalRead(pin)) high++;
+      delayMicroseconds(200);
+    }
+    return high;
+  };
+  const int highWithPulldown = sampleHighCount(INPUT_PULLDOWN);
+  const int highWithPullup = sampleHighCount(INPUT_PULLUP);
+  pinMode(pin, INPUT);
+  if (highWithPulldown >= 14 && highWithPullup >= 14) {
+    LOG_INFO("GPS pin %d: driven HIGH - a powered UART TX is idling on this pin", pin);
+  } else if (highWithPulldown <= 2 && highWithPullup >= 14) {
+    LOG_ERROR("GPS pin %d: FLOATING (follows internal pulls) - nothing connected or nothing powered", pin);
+  } else if (highWithPulldown <= 2 && highWithPullup <= 2) {
+    LOG_ERROR("GPS pin %d: held LOW - unpowered device clamping, external pulldown, or short to ground", pin);
+  } else {
+    // Mixed readings usually mean live UART traffic during sampling - fine
+    LOG_INFO(
+        "GPS pin %d: active/mixed levels (pulldown %d/16 high, pullup %d/16 high) - may be live traffic",
+        pin,
+        highWithPulldown,
+        highWithPullup);
+  }
+}
 
 bool GPSService::begin()
 {
   LOG_INFO("Initializing GPS on RX=%d, TX=%d", _rxPin, _txPin);
 
+  // Electrical check of the expected RX line before touching the UART
+  _logPinLevelDiagnostic(_effRxPin);
+
   // Detect current GPS baud rate and configure to 115200
   if (!_detectAndConfigureBaudRate()) {
-    LOG_ERROR("Failed to detect GPS module baud rate");
+    // _detectAndConfigureBaudRate already logged the wiring-vs-baud diagnosis.
+    // Leave the UART listening at the module's factory default in case it
+    // shows up late (slow power ramp etc.) - loopHandler keeps monitoring.
+    _connectionCheckIntervalMs = millis();
     return false;
   }
 
@@ -108,43 +161,60 @@ bool GPSService::begin()
   // Mark initial connection check time
   _connectionCheckIntervalMs = millis();
 
-  LOG_INFO("GPS initialization complete at %d baud, waiting for data...", GPS_BAUD_RATE);
+  LOG_INFO("GPS initialization complete at %d baud, waiting for data...", _activeBaudRate);
   return true;
 }
 
 void GPSService::loopHandler()
 {
-  bool dataReceived = false;
+  bool validSentenceReceived = false;
   static String nmeaBuffer;
 
   // 1) Read ALL available serial first so ACKs in the buffer don't "time out"
   while (_gpsSerial.available()) {
     char c = _gpsSerial.read();
-    dataReceived = true;
+    _rawByteCount++;
 
-    // Build NMEA sentence for ACK checking
+    // Build NMEA sentence for validation / ACK checking
     if (c == '$') {
       nmeaBuffer = "$";
     } else if (c == '\n' || c == '\r') {
       if (nmeaBuffer.length() > 0) {
-        // Log every NMEA sentence received
-        LOG_INFO("GPS RX: %s", nmeaBuffer.c_str());
+        if (_nmeaChecksumOk(nmeaBuffer.c_str(), nmeaBuffer.length())) {
+          _validSentenceCount++;
+          validSentenceReceived = true;
+          LOG_INFO_PERIODIC_MILLIS(5000, "GPS RX (sampled): %s", nmeaBuffer.c_str());
 
-        if (nmeaBuffer.startsWith("$PMTK001")) {
-          _checkForAck(nmeaBuffer.c_str());  // <-- This can clear _waitingForAck
-        } else if (nmeaBuffer.startsWith("$PMTK010,001")) {
-          // Module has restarted (PMTK010,001 notification)
-          if (_waitingForRestart) {
-            LOG_INFO("GPS module restart complete (PMTK010,001 received)");
-            _waitingForRestart = false;
-            // Now send the rest of the init commands
-            _sendInitCommandsAfterRestart();
+          if (nmeaBuffer.startsWith("$PMTK001")) {
+            _checkForAck(nmeaBuffer.c_str());  // <-- This can clear _waitingForAck
+          } else if (nmeaBuffer.startsWith("$PMTK010")) {
+            // System message (001 = startup notification)
+            LOG_INFO("GPS system message: %s", nmeaBuffer.c_str());
+          } else if (nmeaBuffer.startsWith("$PMTK705")) {
+            // Response to PMTK605 firmware query - proves the ESP32->GPS TX
+            // wire works, not just RX
+            LOG_INFO("GPS firmware version: %s", nmeaBuffer.c_str());
+          } else if (nmeaBuffer.length() > 6 && nmeaBuffer.indexOf("GSV") == 3) {
+            // $xxGSV carries per-satellite SNR - the raw RF health signal.
+            // These only arrive every 5th fix (PMTK314 config).
+            LOG_INFO("GPS sky: %s", nmeaBuffer.c_str());
           }
+        } else {
+          _garbledLineCount++;
+          LOG_WARN_PERIODIC_MILLIS(
+              5000,
+              "GPS RX garbled line (%lu total since boot): %.48s",
+              (unsigned long)_garbledLineCount,
+              nmeaBuffer.c_str());
         }
         nmeaBuffer = "";
       }
     } else {
       nmeaBuffer += c;
+      if (nmeaBuffer.length() > 120) {  // NMEA max is 82; cap garbage growth
+        nmeaBuffer = "";
+        _garbledLineCount++;
+      }
     }
 
     // Feed TinyGPS++
@@ -158,23 +228,18 @@ void GPSService::loopHandler()
     _processEPOUpload();
   }
 
-  // 3) Check for restart timeout
-  if (_waitingForRestart && (millis() - _restartWaitStartMs > RESTART_TIMEOUT_MS)) {
-    LOG_WARN("GPS restart timeout - proceeding with initialization anyway");
-    _waitingForRestart = false;
-    _sendInitCommandsAfterRestart();
-  }
-
-  // 4) Process command queue / timeouts AFTER consuming serial
+  // 3) Process command queue / timeouts AFTER consuming serial
   _processCommandQueue();
 
-  // ----- (keep your connection status logic as-is below) -----
-  if (dataReceived) {
+  // 4) Connection status: only checksum-valid NMEA counts. Raw bytes with no
+  // valid sentences means the baud is wrong or the signal is bad - that is
+  // NOT "connected".
+  if (validSentenceReceived) {
     _lastDataReceivedMs = millis();
-    if (!_loggedConnectionStatus && !_isConnected) {
+    if (!_isConnected) {
       _isConnected = true;
       _loggedConnectionStatus = true;
-      LOG_INFO("GPS module connected and responding");
+      LOG_INFO("GPS module connected: valid NMEA streaming at %d baud", _activeBaudRate);
     }
   }
 
@@ -184,21 +249,41 @@ void GPSService::loopHandler()
   if (!_isConnected && _lastDataReceivedMs == 0) {
     if (!_loggedConnectionStatus && currentMs - _connectionCheckIntervalMs > INITIAL_CONNECTION_TIMEOUT_MS) {
       _loggedConnectionStatus = true;
-      LOG_ERROR(
-          "GPS module not responding after %lu ms. Check wiring (RX=%d, TX=%d) and power.",
-          (unsigned long)INITIAL_CONNECTION_TIMEOUT_MS,
-          _rxPin,
-          _txPin);
+      if (_rawByteCount == 0) {
+        LOG_ERROR(
+            "GPS: no UART activity at all on RX pin %d - check module power and the L96 TX -> ESP32 wiring",
+            _rxPin);
+      } else {
+        LOG_ERROR(
+            "GPS: %llu raw bytes but zero valid NMEA - baud mismatch or signal integrity problem",
+            (unsigned long long)_rawByteCount);
+      }
       _connectionCheckIntervalMs = currentMs;
     }
   } else if (_isConnected && timeSinceLastData > CONNECTION_TIMEOUT_MS) {
     _isConnected = false;
     _loggedConnectionStatus = false;
-    LOG_ERROR("GPS connection lost - no data received for %lu ms", (unsigned long)CONNECTION_TIMEOUT_MS);
+    LOG_ERROR(
+        "GPS connection lost - no valid NMEA for %lu ms (garbled lines: %lu)",
+        (unsigned long)CONNECTION_TIMEOUT_MS,
+        (unsigned long)_garbledLineCount);
   }
 
   if (!_isConnected) {
-    LOG_ERROR_PERIODIC_MILLIS(30000, "GPS still not connected. No data received. Check GPS module and antenna.");
+    LOG_ERROR_PERIODIC_MILLIS(
+        30000,
+        "GPS still not connected (raw bytes=%llu, valid=%lu, garbled=%lu)",
+        (unsigned long long)_rawByteCount,
+        (unsigned long)_validSentenceCount,
+        (unsigned long)_garbledLineCount);
+  } else {
+    // In-view counts come from GSV and update during the search, long before
+    // any fix; GGA's "satellites" stays 0 until a fix exists
+    LOG_INFO_PERIODIC_MILLIS(
+        5000,
+        "GPS sky view: %d GPS + %d GLONASS satellites in view",
+        atoi(_gpsSatsInView.value()),
+        atoi(_glonassSatsInView.value()));
   }
 }
 
@@ -228,25 +313,73 @@ gps_telem_event_t GPSService::getTelemetryData() const
 // DEPRECATED - use _sendGPSCommand instead
 // static inline void gps_write_command(HardwareSerial &serial, const char *cmd) { serial.println(cmd); }
 
-void GPSService::applyQuickStartupEphemeris(
+void GPSService::_emitEPOStatus(uint8_t status)
+{
+  if (_epoStatusCallback) {
+    _epoStatusCallback(status, _epoRecordsAcked, _epoTotalRecords);
+  }
+}
+
+void GPSService::_epoCountAckResult(bool success)
+{
+  if (success) {
+    _epoRecordsAcked++;
+  } else {
+    _epoRecordsFailed++;
+  }
+  _emitEPOStatus(EPOStatusApplying);  // progress update (coalesced by telemetry batching)
+  _maybeEmitEPOFinal();
+}
+
+void GPSService::_maybeEmitEPOFinal()
+{
+  if (!_epoAwaitingFinalAcks) {
+    return;
+  }
+  if ((uint16_t)_epoRecordsAcked + (uint16_t)_epoRecordsFailed < _epoRecordsSent) {
+    return;  // ACKs still outstanding
+  }
+  _epoAwaitingFinalAcks = false;
+
+  const bool success = _epoRecordsSent > 0 && _epoRecordsFailed == 0 && _epoRecordsAcked == _epoRecordsSent;
+  LOG_INFO(
+      "EPO final result: %u/%u records acknowledged, %u failed -> %s",
+      _epoRecordsAcked,
+      _epoRecordsSent,
+      _epoRecordsFailed,
+      success ? "SUCCESS" : "FAILED");
+  _emitEPOStatus(success ? EPOStatusSucceeded : EPOStatusFailed);
+}
+
+bool GPSService::applyQuickStartupEphemeris(
     uint8_t* ephemerisBytes, size_t ephemerisSize, double latitude, double longitude, double currentTimestampSecs)
 {
   if (!_isConnected) {
     LOG_ERROR("Cannot apply quick startup ephemeris: GPS not connected");
-    return;
+    _emitEPOStatus(EPOStatusFailed);
+    return false;
   }
 
   // Check if already uploading
   if (_epoUpload.state != EPOUploadState::IDLE) {
     LOG_WARN("EPO upload already in progress, ignoring new request");
-    return;
+    return false;
   }
 
   // Basic validation: Host-EPO uses 72-byte per record
   if (ephemerisSize == 0 || (ephemerisSize % 72) != 0) {
     LOG_ERROR("EPO: size %u is not a multiple of 72 bytes; wrong file.", (unsigned)ephemerisSize);
-    return;
+    _emitEPOStatus(EPOStatusFailed);
+    return false;
   }
+
+  // Reset upload progress accounting for this session
+  _epoRecordsSent = 0;
+  _epoRecordsAcked = 0;
+  _epoRecordsFailed = 0;
+  _epoTotalRecords = (uint8_t)std::min<size_t>(ephemerisSize / 72, 255);
+  _epoAwaitingFinalAcks = false;
+  _emitEPOStatus(EPOStatusApplying);
 
   LOG_INFO(
       "Starting non-blocking quick-start GPS seed: lat=%.6f, lon=%.6f, t=%.0f, epoBytes=%u",
@@ -255,8 +388,11 @@ void GPSService::applyQuickStartupEphemeris(
       currentTimestampSecs,
       (unsigned)ephemerisSize);
 
-  // Initialize EPO upload context
-  _epoUpload.data = ephemerisBytes;  // Note: caller must keep this memory valid!
+  // Initialize EPO upload context. The upload runs across many loopHandler
+  // iterations, so we take ownership of the buffer here and free() it in the
+  // COMPLETE state (the previous contract - caller keeps it valid - was
+  // violated and every PMTK721 block was built from freed memory).
+  _epoUpload.data = ephemerisBytes;
   _epoUpload.dataSize = ephemerisSize;
   _epoUpload.currentOffset = 0;
   _epoUpload.latitude = latitude;
@@ -265,6 +401,7 @@ void GPSService::applyQuickStartupEphemeris(
   _epoUpload.state = EPOUploadState::CLEAR_EPO;
   _epoUpload.lastActionTimeMs = millis();
   _epoUpload.delayBetweenActions = 50;
+  return true;
 }
 
 void GPSService::_processEPOUpload()
@@ -405,6 +542,7 @@ void GPSService::_processEPOUpload()
       }
 
       _sendGPSCommand(cmd, true, 5000);  // Wait for ACK with 5s timeout per satellite
+      if (_epoRecordsSent < 255) _epoRecordsSent++;
       _epoUpload.currentOffset += EPO_SATELLITE_BLOCK_SIZE;
       _epoUpload.lastActionTimeMs = millis();
       _epoUpload.delayBetweenActions = 50;  // Small delay between satellites
@@ -502,12 +640,25 @@ void GPSService::_processEPOUpload()
       break;
 
     case EPOUploadState::COMPLETE:
-      // Clean up and return to idle
+      // Clean up and return to idle. We own the EPO buffer (see
+      // applyQuickStartupEphemeris) - release it here.
       LOG_INFO("EPO: Upload complete! GPS should achieve faster fix now.");
+      if (_epoUpload.data != nullptr) {
+        free(_epoUpload.data);
+      }
       _epoUpload.data = nullptr;
       _epoUpload.dataSize = 0;
       _epoUpload.currentOffset = 0;
       _epoUpload.state = EPOUploadState::IDLE;
+
+      // All records are SENT, but ACKs may still be in flight - the final
+      // Succeeded/Failed verdict comes from the ACK path
+      if (_epoRecordsSent == 0) {
+        _emitEPOStatus(EPOStatusFailed);  // nothing usable was uploaded
+      } else {
+        _epoAwaitingFinalAcks = true;
+        _maybeEmitEPOFinal();
+      }
       break;
 
     case EPOUploadState::IDLE:
@@ -516,182 +667,281 @@ void GPSService::_processEPOUpload()
   }
 }
 
+bool GPSService::_nmeaChecksumOk(const char* line, size_t len)
+{
+  // Expect "$<payload>*XX" - XOR of payload must equal the hex byte XX
+  if (len < 4 || line[0] != '$') return false;
+
+  const char* star = strrchr(line, '*');
+  if (star == nullptr || (size_t)(star - line) + 3 > len) return false;
+  if (star - line < 2) return false;  // empty payload
+
+  uint8_t cs = 0;
+  for (const char* p = line + 1; p < star; ++p) {
+    cs ^= (uint8_t)*p;
+  }
+
+  auto hexVal = [](char c) -> int {
+    if (c >= '0' && c <= '9') return c - '0';
+    if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+    if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+    return -1;
+  };
+  int hi = hexVal(star[1]);
+  int lo = hexVal(star[2]);
+  if (hi < 0 || lo < 0) return false;
+
+  return cs == (uint8_t)((hi << 4) | lo);
+}
+
+bool GPSService::_listenForValidNMEA(int baudRate, uint32_t listenMs, uint32_t* rawBytesOut, bool attachTx)
+{
+  if (_serialStarted) {
+    _gpsSerial.end();
+    delay(10);
+  }
+  _gpsSerial.begin(baudRate, SERIAL_8N1, _effRxPin, attachTx ? _effTxPin : -1);
+  _serialStarted = true;
+  delay(30);
+
+  // Drop whatever partial data is in the FIFO
+  while (_gpsSerial.available()) {
+    _gpsSerial.read();
+  }
+
+  // The L96 streams NMEA unsolicited (default 1 Hz bursts), so no probe
+  // command is needed - just listen for a checksum-valid sentence. Any bytes
+  // that arrive without ever forming a valid sentence indicate a baud
+  // mismatch (a wrong-baud stream still delivers garbage bytes, which is why
+  // "did any bytes arrive" can NOT be used as a detection test).
+  String line;
+  uint32_t rawBytes = 0;
+  unsigned long startTime = millis();
+  bool found = false;
+
+  while (millis() - startTime < listenMs && !found) {
+    while (_gpsSerial.available()) {
+      char c = _gpsSerial.read();
+      rawBytes++;
+      if (c == '$') {
+        line = "$";
+      } else if (c == '\n' || c == '\r') {
+        if (line.length() > 3 && _nmeaChecksumOk(line.c_str(), line.length())) {
+          LOG_INFO("GPS: valid NMEA at %d baud: %s", baudRate, line.c_str());
+          found = true;
+          break;
+        }
+        line = "";
+      } else {
+        line += c;
+        if (line.length() > 120) line = "";
+      }
+    }
+    if (!found) delay(5);
+  }
+
+  if (rawBytesOut != nullptr) *rawBytesOut = rawBytes;
+  if (!found) {
+    LOG_INFO("GPS: no valid NMEA at %d baud within %lu ms (%lu raw bytes seen)",
+             baudRate,
+             (unsigned long)listenMs,
+             (unsigned long)rawBytes);
+  }
+  return found;
+}
+
+bool GPSService::_switchModuleToTargetBaud()
+{
+  // Module is currently talking at the active serial baud; command it to
+  // GPS_BAUD_RATE, then verify real NMEA at the new rate
+  char cmd[32];
+  snprintf(cmd, sizeof(cmd), "$PMTK251,%d", GPS_BAUD_RATE);
+  appendNMEAChecksum(cmd, sizeof(cmd));
+  _gpsSerial.println(cmd);
+  LOG_INFO("GPS TX (switch baud): %s", cmd);
+  _gpsSerial.flush();  // let the command finish transmitting at the old baud
+  delay(150);          // module applies the new rate
+
+  return _listenForValidNMEA(GPS_BAUD_RATE, 1500, nullptr);
+}
+
 bool GPSService::_detectAndConfigureBaudRate()
 {
-  // First try at 115200 (our target baud rate)
-  LOG_INFO("Trying GPS at %d baud...", GPS_BAUD_RATE);
-  _gpsSerial.begin(GPS_BAUD_RATE, SERIAL_8N1, _rxPin, _txPin);
-  delay(50);
+  // Try the target rate first (module may have retained it via VBACKUP),
+  // then the L96 factory default
+  uint32_t bytesAtTarget = 0;
+  uint32_t bytesAtDefault = 0;
 
-  // Clear any garbage data
-  while (_gpsSerial.available()) {
-    _gpsSerial.read();
-  }
-
-  // Send a test command (query firmware version)
-  const char* testCmd = "$PMTK605*31";  // Query firmware release information
-  _gpsSerial.println(testCmd);
-  LOG_INFO("GPS TX (baud detect): %s", testCmd);
-
-  // Wait for response
-  unsigned long startTime = millis();
-  bool gotResponse = false;
-  while (millis() - startTime < 500) {  // Wait up to 500ms
-    if (_gpsSerial.available()) {
-      gotResponse = true;
-      // Clear the response
-      while (_gpsSerial.available()) {
-        _gpsSerial.read();
-      }
-      break;
-    }
-    delay(10);
-  }
-
-  if (gotResponse) {
-    LOG_INFO("GPS detected at %d baud", GPS_BAUD_RATE);
+  if (_listenForValidNMEA(GPS_BAUD_RATE, 1200, &bytesAtTarget)) {
+    _activeBaudRate = GPS_BAUD_RATE;
+    LOG_INFO("GPS detected at %d baud", _activeBaudRate);
     return true;
   }
 
-  // If no response at 115200, try 9600 (default baud rate)
-  LOG_INFO("No response at %d baud, trying %d baud...", GPS_BAUD_RATE, GPS_FALLBACK_BAUD_RATE);
+  if (_listenForValidNMEA(GPS_FALLBACK_BAUD_RATE, 1500, &bytesAtDefault)) {
+    LOG_INFO("GPS detected at %d baud, switching to %d...", GPS_FALLBACK_BAUD_RATE, GPS_BAUD_RATE);
+    if (_switchModuleToTargetBaud()) {
+      _activeBaudRate = GPS_BAUD_RATE;
+      LOG_INFO("Successfully switched GPS to %d baud", _activeBaudRate);
+      return true;
+    }
+    // Switch failed - fall back to running at the default rate, which is
+    // plenty for 1 Hz NMEA, rather than failing outright
+    if (_listenForValidNMEA(GPS_FALLBACK_BAUD_RATE, 1500, nullptr)) {
+      _activeBaudRate = GPS_FALLBACK_BAUD_RATE;
+      LOG_WARN("GPS baud switch failed; staying at %d baud", _activeBaudRate);
+      return true;
+    }
+    LOG_ERROR("GPS went silent after baud-switch attempt");
+  }
+
+  // Neither expected rate worked - scan other rates in case a previous
+  // debugging session left the module configured oddly (retained via VBACKUP)
+  static constexpr int kScanBauds[] = {57600, 38400, 19200, 4800};
+  for (int baud : kScanBauds) {
+    if (_listenForValidNMEA(baud, 900, nullptr)) {
+      LOG_WARN("GPS found at unexpected %d baud", baud);
+      if (_switchModuleToTargetBaud()) {
+        _activeBaudRate = GPS_BAUD_RATE;
+        LOG_INFO("Successfully switched GPS to %d baud", _activeBaudRate);
+        return true;
+      }
+      _gpsSerial.end();
+      delay(10);
+      _gpsSerial.begin(baud, SERIAL_8N1, _effRxPin, _effTxPin);
+      _activeBaudRate = baud;
+      LOG_WARN("GPS staying at %d baud", _activeBaudRate);
+      return true;
+    }
+  }
+
+  // Before concluding, test the swapped-wiring hypothesis: if the harness
+  // has RX/TX backwards, the module's TX (idle HIGH, streaming NMEA) sits on
+  // the pin we normally drive as TX. Listen there RX-only - no output is
+  // attached, so this cannot fight a driven line.
   _gpsSerial.end();
   delay(10);
+  _serialStarted = false;
+  _logPinLevelDiagnostic(_effTxPin);
 
-  _gpsSerial.begin(GPS_FALLBACK_BAUD_RATE, SERIAL_8N1, _rxPin, _txPin);
-  delay(50);
+  const int normalRx = _effRxPin;
+  const int normalTx = _effTxPin;
+  _effRxPin = normalTx;
+  _effTxPin = normalRx;
 
-  // Clear any garbage data
-  while (_gpsSerial.available()) {
-    _gpsSerial.read();
+  int swappedBaud = 0;
+  if (_listenForValidNMEA(GPS_FALLBACK_BAUD_RATE, 1500, nullptr, /*attachTx=*/false)) {
+    swappedBaud = GPS_FALLBACK_BAUD_RATE;
+  } else if (_listenForValidNMEA(GPS_BAUD_RATE, 1200, nullptr, /*attachTx=*/false)) {
+    swappedBaud = GPS_BAUD_RATE;
   }
 
-  // Send test command again
-  _gpsSerial.println(testCmd);
-  LOG_INFO("GPS TX (baud detect at %d): %s", GPS_FALLBACK_BAUD_RATE, testCmd);
-
-  // Wait for response
-  startTime = millis();
-  gotResponse = false;
-  while (millis() - startTime < 500) {
-    if (_gpsSerial.available()) {
-      gotResponse = true;
-      // Clear the response
-      while (_gpsSerial.available()) {
-        _gpsSerial.read();
-      }
-      break;
+  if (swappedBaud != 0) {
+    _pinsSwapped = true;
+    LOG_ERROR(
+        "GPS RX/TX WIRING IS SWAPPED: module TX found on pin %d (code expected it on pin %d). "
+        "Adopting swapped pins for this boot - fix GPS_RX_PIN/GPS_TX_PIN in Constants.h!",
+        _effRxPin,
+        normalRx);
+    // Reopen with TX attached on the (actually correct) other pin
+    _listenForValidNMEA(swappedBaud, 1500, nullptr);
+    if (swappedBaud != GPS_BAUD_RATE && _switchModuleToTargetBaud()) {
+      _activeBaudRate = GPS_BAUD_RATE;
+    } else {
+      _activeBaudRate = swappedBaud;
     }
-    delay(10);
-  }
-
-  if (!gotResponse) {
-    LOG_ERROR("GPS module not responding at either %d or %d baud", GPS_BAUD_RATE, GPS_FALLBACK_BAUD_RATE);
-    return false;
-  }
-
-  LOG_INFO("GPS detected at %d baud, switching to %d baud...", GPS_FALLBACK_BAUD_RATE, GPS_BAUD_RATE);
-
-  // Send command to switch to 115200 baud
-  // PMTK251 sets baud rate: $PMTK251,115200*1F
-  const char* baudCmd = "$PMTK251,115200*1F";
-  _gpsSerial.println(baudCmd);
-  LOG_INFO("GPS TX (switch baud): %s", baudCmd);
-  delay(100);  // Give GPS time to process the command
-
-  // Switch ESP32 serial to 115200
-  _gpsSerial.end();
-  delay(10);
-  _gpsSerial.begin(GPS_BAUD_RATE, SERIAL_8N1, _rxPin, _txPin);
-  delay(50);
-
-  // Verify the switch worked
-  _gpsSerial.println(testCmd);
-  LOG_INFO("GPS TX (verify baud at %d): %s", GPS_BAUD_RATE, testCmd);
-  startTime = millis();
-  gotResponse = false;
-  while (millis() - startTime < 500) {
-    if (_gpsSerial.available()) {
-      gotResponse = true;
-      // Clear the response
-      while (_gpsSerial.available()) {
-        _gpsSerial.read();
-      }
-      break;
-    }
-    delay(10);
-  }
-
-  if (gotResponse) {
-    LOG_INFO("Successfully switched GPS to %d baud", GPS_BAUD_RATE);
+    LOG_WARN("GPS running on swapped pins (RX=%d, TX=%d) at %d baud", _effRxPin, _effTxPin, _activeBaudRate);
     return true;
+  }
+
+  // Restore normal pin assignment
+  _effRxPin = normalRx;
+  _effTxPin = normalTx;
+
+  // Total failure - report the hardware-vs-configuration discrimination
+  if (bytesAtTarget == 0 && bytesAtDefault == 0) {
+    LOG_ERROR(
+        "GPS: ZERO bytes received at any baud rate (both pin assignments) - no NMEA reaching the "
+        "ESP32. This is a wiring/power problem: check the module's power rail and the L96 TX -> "
+        "ESP32 pin %d connection.",
+        _rxPin);
   } else {
-    LOG_ERROR("Failed to switch GPS to %d baud", GPS_BAUD_RATE);
-    return false;
+    LOG_ERROR(
+        "GPS: UART activity (%lu bytes at %d, %lu bytes at %d) but no parseable NMEA at any "
+        "standard baud - signal integrity issue or nonstandard module config.",
+        (unsigned long)bytesAtTarget,
+        GPS_BAUD_RATE,
+        (unsigned long)bytesAtDefault,
+        GPS_FALLBACK_BAUD_RATE);
   }
+
+  // Leave the UART open at the factory default so loopHandler can still
+  // observe the module if it comes up late
+  _gpsSerial.end();
+  delay(10);
+  _gpsSerial.begin(GPS_FALLBACK_BAUD_RATE, SERIAL_8N1, _effRxPin, _effTxPin);
+  _serialStarted = true;
+  _activeBaudRate = GPS_FALLBACK_BAUD_RATE;
+  return false;
 }
 
 void GPSService::_sendInitCommands()
 {
-  LOG_INFO("Restarting GPS module with PMTK101");
+  // Note: no restart command here. The module just powered on, and a
+  // PMTK101 hot restart at boot only added failure modes (it reboots the
+  // module mid-init) without buying anything.
+  LOG_INFO("Sending GPS initialization commands");
 
-  // Send hot restart command (PMTK101) - Module does NOT ACK this command
-  // It will respond with PMTK010,001 when restart is complete
-  const char* restartCmd = "$PMTK101*32";
-  _gpsSerial.println(restartCmd);
-  LOG_INFO("GPS TX: %s", restartCmd);
+  // The command queue serializes these on ACKs, so no delays are needed.
+  // Build each with a computed checksum to avoid hand-checksum mistakes.
+  auto sendCfg = [this](const char* body, bool waitForAck, uint32_t timeoutMs) {
+    char buf[96];
+    snprintf(buf, sizeof(buf), "%s", body);
+    appendNMEAChecksum(buf, sizeof(buf));
+    _sendGPSCommand(buf, waitForAck, timeoutMs);
+  };
 
-  // Set flag to wait for restart notification
-  _waitingForRestart = true;
-  _restartWaitStartMs = millis();
+  // Query firmware version (replies with $PMTK705, logged on receipt -
+  // seeing it proves the ESP32 -> GPS TX wire works)
+  sendCfg("$PMTK605", false, 0);
 
-  LOG_INFO("Waiting for GPS module restart (PMTK010,001)...");
-}
+  // Search GPS + GLONASS (expects ACK)
+  sendCfg("$PMTK353,1,1,0,0,0", true, 2000);
 
-void GPSService::_sendInitCommandsAfterRestart()
-{
-  LOG_INFO("Sending GPS initialization commands after restart");
+  // Active Interference Cancellation - the MT3333's on-chip defense against
+  // exactly our environment (2.4GHz radio + switching regulators + ESCs on a
+  // 60mm frame). Harmless "not supported" ACK if the firmware lacks it.
+  sendCfg("$PMTK286,1", true, 2000);
 
-  // Query version number (no ACK expected)
-  _sendGPSCommand("$PQVERNO,R*3F", false);
-  delay(100);  // Give module time to respond
-
-  // Set search mode to GPS + GLONASS first (expects ACK)
-  // This may be required before the module accepts NMEA configuration
-  _sendGPSCommand("$PMTK353,1,1,0,0,0*2B", true, 2000);
-
-  // Small delay between commands for module processing
-  delay(50);
-
-  // Configure NMEA output sentences (expects ACK)
-  // Enable RMC, VTG, GGA, GSA, GSV (19 fields total)
+  // NMEA output: RMC + GGA every fix (all TinyGPS++ parses), GSV every 5th
+  // fix for satellites-in-view diagnostics. GSA/VTG/GLL off - they only
+  // added parse load and log spam.
   // Fields: GLL,RMC,VTG,GGA,GSA,GSV,GRS,GST,Reserved(9),ZDA,MCHN
-  _sendGPSCommand("$PMTK314,0,1,1,1,1,1,0,0,0,0,0,0,0,0,0,0,0,0,0*29", true, 3000);
-
-  // Small delay between commands
-  delay(50);
+  sendCfg("$PMTK314,0,1,0,1,0,5,0,0,0,0,0,0,0,0,0,0,0,0,0", true, 3000);
 
   // 1 Hz navigation & NMEA rate (match both)
-  _sendGPSCommand("$PMTK300,1000,0,0,0,0*1C", true, 2000);  // fix interval 1000 ms
-  _sendGPSCommand("$PMTK220,1000*1F", true, 2000);          // NMEA interval 1000 ms
+  sendCfg("$PMTK300,1000,0,0,0,0", true, 2000);  // fix interval 1000 ms
+  sendCfg("$PMTK220,1000", true, 2000);          // NMEA interval 1000 ms
 
-  // Set update rate to 10Hz (100ms) - faster with 115200 baud (expects ACK)
-  // _sendGPSCommand("$PMTK220,100*2F", true, 2000);
+  // For future EKF velocity fusion at 10 Hz (needs 115200 baud):
+  // sendCfg("$PMTK300,100,0,0,0,0", true, 2000);
+  // sendCfg("$PMTK220,100", true, 2000);
 
   LOG_INFO("GPS initialization commands queued");
 }
 
 void GPSService::_processGPSData()
 {
-  gps_fix_info_t fix;
+  gps_fix_info_t fix = {};
 
   // Get system timestamp
   fix.timestamp_ms = millis();
 
-  // Extract position data
+  // Extract position data (keep full double precision - float truncates
+  // lat/lon to roughly meter level)
   if (_gps.location.isValid()) {
-    fix.latitude = static_cast<float>(_gps.location.lat());
-    fix.longitude = static_cast<float>(_gps.location.lng());
+    fix.latitude = _gps.location.lat();
+    fix.longitude = _gps.location.lng();
     fix.position_valid = true;
   } else {
     fix.position_valid = false;
@@ -699,14 +949,14 @@ void GPSService::_processGPSData()
 
   // Extract altitude
   if (_gps.altitude.isValid()) {
-    fix.altitude = static_cast<float>(_gps.altitude.meters());
+    fix.altitude = _gps.altitude.meters();
   } else {
     fix.altitude = 0.0;
   }
 
-  // Extract speed (convert from km/h to m/s)
+  // Extract speed
   if (_gps.speed.isValid()) {
-    fix.speed = static_cast<float>(_gps.speed.kmph() / 3.6);
+    fix.speed = static_cast<float>(_gps.speed.mps());
   } else {
     fix.speed = 0.0;
   }
@@ -725,8 +975,11 @@ void GPSService::_processGPSData()
     fix.satellites = 0;
   }
 
-  if (_gps.hdop.isValid()) {
-    fix.hdop = static_cast<float>(_gps.hdop.hdop());
+  // The module reports an empty HDOP field until it has a fix, which parses
+  // as 0 - treat anything outside (0, 50] as "unknown"
+  const float hdopValue = _gps.hdop.isValid() ? static_cast<float>(_gps.hdop.hdop()) : 0.0f;
+  if (hdopValue > 0.0f && hdopValue <= 50.0f) {
+    fix.hdop = hdopValue;
   } else {
     fix.hdop = 99.9f;
   }
@@ -744,35 +997,25 @@ void GPSService::_processGPSData()
     fix.fix_quality = 0;
   }
 
-  // Set timestamp
-  fix.timestamp_ms = millis();
+  // Log the first-fix transition prominently
+  if (fix.position_valid && !_lastFix.position_valid) {
+    LOG_INFO(
+        "GPS FIRST FIX: Lat=%.6f, Lon=%.6f, Alt=%.1fm, Sats=%d, HDOP=%.1f",
+        fix.latitude,
+        fix.longitude,
+        fix.altitude,
+        fix.satellites,
+        fix.hdop);
+  }
 
   // Store the last fix
   _lastFix = fix;
 
   // Always call the callback to send telemetry updates, even without a valid
-  // fix This allows the iOS app to show GPS status (satellites, connection,
-  // etc.)
+  // fix. This allows the iOS app to show GPS status (satellites, connection,
+  // etc.) Periodic status logging lives in main.cpp's callback.
   if (_callback) {
     _callback(fix);
-  }
-
-  // Log GPS status periodically
-  static unsigned long lastLogTime = 0;
-  if (millis() - lastLogTime > 5000) {  // Log every 5 seconds
-    lastLogTime = millis();
-
-    if (fix.position_valid) {
-      LOG_INFO(
-          "GPS Fix: Lat=%.6f, Lon=%.6f, Alt=%.1fm, Sats=%d, HDOP=%.1f",
-          fix.latitude,
-          fix.longitude,
-          fix.altitude,
-          fix.satellites,
-          fix.hdop);
-    } else {
-      LOG_WARN("No GPS fix. Satellites: %d", fix.satellites);
-    }
   }
 }
 
@@ -797,8 +1040,24 @@ void GPSService::_processCommandQueue()
   if (_waitingForAck) {
     // If there is unread serial, give loopHandler a chance to parse the ACK first
     if ((_gpsSerial.available() == 0) && (millis() - _ackWaitStartMs > _currentAckTimeout)) {
-      LOG_WARN("ACK timeout for command: %s", _lastSentCommand.c_str());
       _waitingForAck = false;  // Continue despite timeout
+      if (!_lastSentRetried) {
+        // The module occasionally drops a command (e.g. while settling right
+        // after a baud switch) - retry once before giving up
+        LOG_WARN("ACK timeout for command: %s - retrying once", _lastSentCommand.c_str());
+        GPSCommand retry;
+        retry.command = _lastSentCommand;
+        retry.waitForAck = true;
+        retry.timeoutMs = _currentAckTimeout;
+        retry.retriedOnce = true;
+        _commandQueue.insert(_commandQueue.begin(), retry);
+      } else {
+        LOG_WARN("ACK timeout for command: %s (already retried; giving up)", _lastSentCommand.c_str());
+        // A 721 that never gets ACKed still has to resolve the EPO tally
+        if (_lastSentCommand.startsWith("$PMTK721")) {
+          _epoCountAckResult(false);
+        }
+      }
     }
     return;
   }
@@ -815,6 +1074,7 @@ void GPSService::_processCommandQueue()
       _ackWaitStartMs = millis();
       _currentAckTimeout = cmd.timeoutMs;
       _lastSentCommand = cmd.command;
+      _lastSentRetried = cmd.retriedOnce;
     } else {
       LOG_INFO("GPS TX (no ACK expected): %s", cmd.command.c_str());
     }
@@ -894,6 +1154,11 @@ void GPSService::_checkForAck(const char* nmeaSentence)
   // Check if this ACK matches our last command
   if (cmdStr == lastCmdId) {
     _waitingForAck = false;
+
+    // EPO progress accounting: each satellite record is one PMTK721
+    if (cmdStr == "721") {
+      _epoCountAckResult(flag == 3);
+    }
 
     if (flag == -1) {
       LOG_ERROR("Failed to parse ACK flag from response: %s", nmeaSentence);

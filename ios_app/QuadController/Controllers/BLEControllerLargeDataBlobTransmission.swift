@@ -73,6 +73,9 @@ class L2CAPChannelManager: NSObject {
   // RX reassembly buffer/state
   private var rxBuffer = Data()
   private var rxExpectedPayloadBytes: UInt32? = nil
+  private var rxResyncDroppedByteCount = 0
+  // Anything larger than this in a header is framing garbage, not a real blob
+  private static let maxPlausibleBlobBytes: UInt32 = 4 * 1024 * 1024
   
   // Callback for fully reassembled blobs
   var onReceiveBlob: ((BLELargeDataBlobType, Data) -> Void)?
@@ -130,6 +133,7 @@ class L2CAPChannelManager: NSObject {
     inputStream = nil
     rxBuffer.removeAll(keepingCapacity: false)
     rxExpectedPayloadBytes = nil
+    rxResyncDroppedByteCount = 0
     channel = nil
     channelState = .disconnected
     
@@ -288,9 +292,18 @@ extension L2CAPChannelManager: StreamDelegate {
       // Need header first (5 bytes)
       if rxExpectedPayloadBytes == nil {
         guard rxBuffer.count >= BLELargeDataBlobHeader.byteCount else { return }
-        guard let header = BLELargeDataBlobHeader(from: rxBuffer) else {
-          print("L2CAP RX: invalid header")
-          return
+        guard let header = BLELargeDataBlobHeader(from: rxBuffer),
+              header.payloadSizeBytes <= L2CAPChannelManager.maxPlausibleBlobBytes else {
+          // Garbage where a header should be means the byte stream desynced
+          // from blob framing. Drop one byte and rescan so the link
+          // self-heals instead of jamming on the same bytes forever.
+          rxBuffer.removeFirst()
+          rxResyncDroppedByteCount += 1
+          continue
+        }
+        if rxResyncDroppedByteCount > 0 {
+          print("L2CAP RX: recovered blob framing after dropping \(rxResyncDroppedByteCount) bytes")
+          rxResyncDroppedByteCount = 0
         }
         rxExpectedPayloadBytes = header.payloadSizeBytes + 1 // include an injected type byte
         // Remove header
@@ -356,12 +369,20 @@ extension BLEController {
       // Use existing channel
       l2capManager?.transmit(data: typedData, completion: completion)
     } else {
-      // Need to open L2CAP channel first
-      openL2CAPChannel { error in
-        if let error = error {
-          completion(error)
-        } else {
-          self.l2capManager?.transmit(data: typedData, completion: completion)
+      // Queue the payload in the manager FIRST: connect() auto-starts any
+      // pending payload when a channel lands, no matter which flow opened
+      // it. The old approach parked the continuation in
+      // l2capChannelOpenCompletion - a single shared slot that a racing
+      // discovery-flow open overwrote, silently stranding the payload
+      // (observed with the GPS ephemeris blob).
+      l2capManager?.transmit(data: typedData, completion: completion)
+      if l2capManager?.channelState == .disconnected {
+        openL2CAPChannel { error in
+          if let error = error {
+            // A concurrent open may still deliver the channel; the payload
+            // stays queued in the manager either way.
+            print("L2CAP open attempt failed (\(error.localizedDescription)) - payload remains queued")
+          }
         }
       }
     }
@@ -401,13 +422,24 @@ extension BLEController {
     let psm = (hi << 8) | lo
     
     print("Read L2CAP PSM from characteristic: \(psm)")
-    
-    // Open the large-data channel with the discovered PSM
-    device?.openL2CAPChannel(CBL2CAPPSM(psm))
+
+    // The PSM characteristic gets read by multiple flows (characteristic
+    // discovery AND transmitLargeDataBlob), so this handler can run more
+    // than once per connection. Only issue opens for channels that are
+    // fully down, or iOS rejects the duplicate with "L2CAP PSM already
+    // connected" (CBInternalErrorDomain code 24).
+    if l2capManager == nil { l2capManager = L2CAPChannelManager(psm: CBL2CAPPSM(psm)) }
+    if let lm = l2capManager, lm.channelState == .disconnected {
+      lm.channelState = .connecting
+      device?.openL2CAPChannel(CBL2CAPPSM(psm))
+    }
     // Open the telemetry channel on adjacent PSM (firmware uses 0x0081)
     let telemetryPSM = CBL2CAPPSM(0x81)
     if telemetryManager == nil { telemetryManager = L2CAPChannelManager(psm: telemetryPSM) }
-    device?.openL2CAPChannel(telemetryPSM)
+    if let tm = telemetryManager, tm.channelState == .disconnected {
+      tm.channelState = .connecting
+      device?.openL2CAPChannel(telemetryPSM)
+    }
   }
 }
 
@@ -419,6 +451,10 @@ extension BLEController {
   func peripheral(_ peripheral: CBPeripheral, didOpen channel: CBL2CAPChannel?, error: Error?) {
     if let error = error {
       print("Failed to open L2CAP channel: \(error)")
+      // CoreBluetooth doesn't say which PSM failed; unwedge any manager
+      // stuck in .connecting so a later attempt can retry the open
+      if let lm = l2capManager, lm.channelState == .connecting { lm.channelState = .disconnected }
+      if let tm = telemetryManager, tm.channelState == .connecting { tm.channelState = .disconnected }
       l2capChannelOpenCompletion?(error)
       l2capChannelOpenCompletion = nil
       return
@@ -455,6 +491,7 @@ extension BLEController {
   // MARK: - Telemetry Batch Parsing
   // Batch frame format: [eventId: u8][size: u16 LE][payload: size bytes] x N
   fileprivate func handleTelemetryBatch(_ batch: Data) {
+    lastTelemetryReceivedDate = Date()
     var cursor = 0
     let bytes = [UInt8](batch)
     while cursor < bytes.count {

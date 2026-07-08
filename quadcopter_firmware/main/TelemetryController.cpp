@@ -46,6 +46,10 @@ static const char *_eventTypeToString(TelemetryEvent event)
       return "EKFVerticalVelocityEstimate";
     case GPSFixData:
       return "GPSFixData";
+    case EPOUploadStatus:
+      return "EPOUploadStatus";
+    case DeviceStatusUpdate:
+      return "DeviceStatusUpdate";
     default: {
       LOG_ERROR_PERIODIC_MILLIS(500, "Unknown telemetry event %i", event);
       return "Unknown";
@@ -105,6 +109,12 @@ void TelemetryController::loopHandler(void)
   // Use the dedicated telemetry L2CAP channel (smaller MTU, lower latency)
   auto *l2cap = _bleController->getTelemetryL2CAPHandler();
   if (!l2cap || !l2cap->isReadyToSend()) {
+    // A skipped batch is normal during a brief flow-control stall, but if it
+    // persists this is exactly how telemetry silently dies - make it visible
+    LOG_WARN_PERIODIC_MILLIS(
+        5000,
+        "Telemetry batch skipped: L2CAP telemetry channel %s",
+        !l2cap ? "not created" : "not ready (stalled or disconnected)");
     return;
   }
 

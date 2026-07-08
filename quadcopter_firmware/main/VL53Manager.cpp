@@ -15,6 +15,10 @@
 // Define a maximum tilt angle beyond which the reading is considered unreliable for altitude
 constexpr float MAX_RELIABLE_TILT_DEG = 60.0f;  // Example: 60 degrees
 
+// Beyond this distance the VL53L1X readings are unreliable; the consumer
+// should fall back to the barometer as the sole altitude source
+constexpr float MAX_RELIABLE_RANGE_M = 4.0f;
+
 #define DISTANCE_MODE VL53L1X::Long
 
 VL53Manager::VL53Manager() : _isInitialized(false) {}
@@ -124,17 +128,31 @@ void VL53Manager::loopHandler(void)
   // Convert to meters
   float rangingDistanceMeters = static_cast<float>(_vl53l1x.ranging_data.range_mm) / 1000.0f;
 
-  // correct for attitude of the platform
-  float distanceMeters = _getAltitudeMetersCorrectedForAttitude(rangingDistanceMeters, _yawPitchRoll);
+  float distanceMeters = std::numeric_limits<float>::quiet_NaN();
+  if (_vl53l1x.ranging_data.range_status != VL53L1X::RangeValid) {
+    // Out-of-range / weak-signal readings often come back as plausible-looking
+    // distances, so the status check is essential
+    LOG_WARN_PERIODIC_MILLIS(
+        1000,
+        "VL53L1X range status invalid (%s)",
+        VL53L1X::rangeStatusToString(_vl53l1x.ranging_data.range_status));
+  } else if (rangingDistanceMeters > MAX_RELIABLE_RANGE_M) {
+    LOG_INFO_PERIODIC_MILLIS(1000, "VL53L1X distance %.2fm beyond reliable range", rangingDistanceMeters);
+  } else {
+    // correct for attitude of the platform
+    distanceMeters = _getAltitudeMetersCorrectedForAttitude(rangingDistanceMeters, _yawPitchRoll);
+  }
+
+  // Always forward the result, including NaN: NaN tells the consumer the
+  // rangefinder currently has no valid reading, so it must stop trusting the
+  // last valid altitude instead of holding it forever
+  _altitudeHandler(distanceMeters);
 
   if (std::isnan(distanceMeters)) {
-    LOG_WARN("Got an invalid distance reading: %f", rangingDistanceMeters);
-    return;  // don't send NaN values
+    return;  // no telemetry for invalid readings
   }
 
   LOG_INFO("VL53L1X distance: %fm", distanceMeters);
-  // Call the altitude handler with the distance
-  _altitudeHandler(distanceMeters);
 
   EXECUTE_PERIODIC(250, {
     _telemController->updateTelemetryEvent(TelemetryEvent::VL53L1XRawDistance, &rangingDistanceMeters, sizeof(float));

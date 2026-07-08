@@ -47,6 +47,23 @@ QuadcopterController::QuadcopterController(DebugHelper *debugHelper, unsigned lo
   _verticalVelocityController = new PIDController(debugHelper);
 }
 
+void QuadcopterController::reset()
+{
+  for (int i = 0; i < 3; i++) {
+    _angleControllers[i]->reset();
+    _rateControllers[i]->reset();
+  }
+  _verticalVelocityController->reset();
+  // Re-capture the yaw setpoint from the current heading on next update, so
+  // a stale setpoint cannot command a spin at liftoff
+  _initializedYawSetPointDegrees = false;
+  _lastYawUpdateTimeMicros = 0;
+  // Arm the takeoff attitude blend
+  _attitudeBlendActive = true;
+  _blendCapturedRestAttitude = false;
+  _attitudeBlendStartSec = -1.0;
+}
+
 void QuadcopterController::_yawUpdate(unsigned long now, const controller_values_t &sticks, const imu_output_t &imu)
 {
   if (_lastYawUpdateTimeMicros == 0) {
@@ -131,6 +148,34 @@ motor_outputs_t QuadcopterController::calculateOutputs(
 
   // wrap yaw error to shortest path
   angleSet[0] = angleMeas[0] + wrapPi(angleSet[0] - angleMeas[0]);
+
+  // Takeoff attitude blend (armed by reset()): while grounded, hold the
+  // resting attitude so the controller doesn't fight the ground; once the
+  // throttle stick approaches liftoff, slew the setpoint to the stick
+  // command so the vehicle rights itself smoothly in the air
+  if (_attitudeBlendActive) {
+    if (!_blendCapturedRestAttitude) {
+      _blendCapturedRestAttitude = true;
+      _blendRestPitchRad = angleMeas[1];
+      _blendRestRollRad = angleMeas[2];
+    }
+    if (throttleIn < TAKEOFF_BLEND_THROTTLE_STICK_THRESHOLD) {
+      _attitudeBlendStartSec = -1.0;  // still grounded: keep holding
+      angleSet[1] = (float)_blendRestPitchRad;
+      angleSet[2] = (float)_blendRestRollRad;
+    } else {
+      if (_attitudeBlendStartSec < 0.0) {
+        _attitudeBlendStartSec = nowSec;
+      }
+      const double f = (nowSec - _attitudeBlendStartSec) / TAKEOFF_BLEND_DURATION_SECONDS;
+      if (f >= 1.0) {
+        _attitudeBlendActive = false;
+      } else {
+        angleSet[1] = (float)(f * angleSet[1] + (1.0 - f) * _blendRestPitchRad);
+        angleSet[2] = (float)(f * angleSet[2] + (1.0 - f) * _blendRestRollRad);
+      }
+    }
+  }
 
   float angleOut[3], rateOut[3];
   for (int i = 0; i < 3; ++i) {

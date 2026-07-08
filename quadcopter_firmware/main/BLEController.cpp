@@ -294,6 +294,23 @@ void BLEController::onWrite(NimBLECharacteristic *characteristic, NimBLEConnInfo
   // TODO: switch this to a mutex
   isProcessingBluetoothTransaction = true;
 
+  // Top-of-chain receive checkpoint: counts EVERY GATT write that reaches
+  // the application layer, on any characteristic. The monotonic count cannot
+  // be hidden by the log rate limit — if it doesn't advance, nothing arrived
+  // from the app at all.
+  static uint32_t _bleWriteCount = 0;
+  _bleWriteCount++;
+  const uint32_t writeCountSnapshot = _bleWriteCount;
+  const std::string writeUuid = characteristic->getUUID().toString();
+  const int writeLen = (int)characteristic->getValue().size();
+  EXECUTE_PERIODIC(250, {
+    LOG_INFO_ASYNC_ON_MAIN(
+        "BLE write #%u: characteristic %s (%d bytes)",
+        writeCountSnapshot,
+        writeUuid.c_str(),
+        writeLen);
+  });
+
   if (characteristic->getUUID().equals(NimBLEUUID(CONTROL_CHARACTERISTIC_UUID))) {
     std::string data = characteristic->getValue();
     char *str = (char *)malloc((strlen(data.c_str()) * sizeof(char)) + 10);
@@ -319,6 +336,17 @@ void BLEController::onWrite(NimBLECharacteristic *characteristic, NimBLEConnInfo
     }
 
     free(str);
+
+    // Rate-limited visibility into the control stream (runs in NimBLE task
+    // context, so defer the actual logging to the main task)
+    EXECUTE_PERIODIC(500, {
+      LOG_INFO_ASYNC_ON_MAIN(
+          "Controls received: throttle=%.1f yaw=%.1f pitch=%.1f roll=%.1f",
+          controlsUpdate.throttle,
+          controlsUpdate.yaw,
+          controlsUpdate.pitch,
+          controlsUpdate.roll);
+    });
 
     if (_controlsUpdateHandler) {
       _controlsUpdateHandler(controlsUpdate);

@@ -1,9 +1,10 @@
-# MedianFilter/test/CMakeLists.txt
+# Filter native unit tests (MedianFilter + ExtendedKalmanFilter)
 
 cmake_minimum_required(VERSION 3.14)
-project(MedianFilterNativeTests LANGUAGES CXX)
+project(FilterNativeTests LANGUAGES CXX)
 
-set(CMAKE_CXX_STANDARD 17)
+# C++20 required by the Matrix component (concepts)
+set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
@@ -48,8 +49,29 @@ target_link_libraries(median_filter_tests PRIVATE
     GTest::gtest_main
 )
 
+# --- ExtendedKalmanFilter Tests ---
+add_executable(ekf_tests
+    test_extended_kalman_filter.cpp
+    ../main/Filters/ExtendedKalmanFilter.cpp
+)
+
+target_include_directories(ekf_tests PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}   # test-local Logger.h mock shadows the firmware logger
+    ../main
+    ../main/Filters
+    ../components/Matrix/include
+)
+
+target_compile_definitions(ekf_tests PRIVATE MATLAB_SIM)
+
+target_link_libraries(ekf_tests PRIVATE
+    GTest::gtest
+    GTest::gtest_main
+)
+
 # --- Discover Tests ---
 gtest_discover_tests(median_filter_tests)
+gtest_discover_tests(ekf_tests)
 
-message(STATUS "MedianFilter test project configured. Headers sourced from: ${CMAKE_CURRENT_SOURCE_DIR}/../main")
-message(STATUS "Run tests from build directory using 'ctest' or './median_filter_tests'") 
+message(STATUS "Filter test project configured. Sources referenced from: ${CMAKE_CURRENT_SOURCE_DIR}/../main")
+message(STATUS "Run tests from build directory using 'ctest' or './median_filter_tests' / './ekf_tests'") 

@@ -208,6 +208,11 @@ void ExtendedKalmanFilter::predict(
 {
   if (dt <= 0.0f) return;
 
+  // Clamp dt so a scheduler hiccup (BLE, logging, etc.) cannot produce one
+  // giant, destabilizing integration step
+  constexpr float MAX_DT_S = 0.02f;
+  if (dt > MAX_DT_S) dt = MAX_DT_S;
+
   // Convert gyro to rad/s
   float gx = DEG_TO_RADS(gyro_x_deg_s);
   float gy = DEG_TO_RADS(gyro_y_deg_s);
@@ -361,34 +366,6 @@ Matrix<float, STATE_DIM, STATE_DIM> ExtendedKalmanFilter::_calculateF(
   return F_term;
 }
 
-Matrix<float, 3, 4> ExtendedKalmanFilter::_computeVectorJacobian(
-    const Matrix<float, 4, 1> &q, const Matrix<float, 3, 1> &ref_vec)
-{
-  Matrix<float, 3, 4> H;
-  float q0 = q(0, 0), q1 = q(1, 0), q2 = q(2, 0), q3 = q(3, 0);
-  float vx = ref_vec(0, 0), vy = ref_vec(1, 0), vz = ref_vec(2, 0);
-
-  // Row 0 (hx partials)
-  H(0, 0) = 2 * q0 * vx + 2 * q3 * vy - 2 * q2 * vz;
-  H(0, 1) = 2 * q1 * vx + 2 * q2 * vy + 2 * q3 * vz;
-  H(0, 2) = -2 * q2 * vx + 2 * q1 * vy - 2 * q0 * vz;
-  H(0, 3) = -2 * q3 * vx + 2 * q0 * vy + 2 * q1 * vz;
-
-  // Row 1 (hy partials)
-  H(1, 0) = -2 * q3 * vx + 2 * q0 * vy + 2 * q1 * vz;
-  H(1, 1) = 2 * q2 * vx - 2 * q1 * vy + 2 * q0 * vz;
-  H(1, 2) = 2 * q1 * vx + 2 * q2 * vy + 2 * q3 * vz;
-  H(1, 3) = -2 * q0 * vx - 2 * q3 * vy + 2 * q2 * vz;
-
-  // Row 2 (hz partials)
-  H(2, 0) = 2 * q2 * vx - 2 * q1 * vy + 2 * q0 * vz;
-  H(2, 1) = 2 * q3 * vx - 2 * q0 * vy - 2 * q1 * vz;
-  H(2, 2) = 2 * q0 * vx + 2 * q3 * vy - 2 * q2 * vz;
-  H(2, 3) = 2 * q1 * vx + 2 * q2 * vy + 2 * q3 * vz;
-
-  return H;
-}
-
 Matrix<float, STATE_DIM, STATE_DIM> ExtendedKalmanFilter::_calculateQ(
     const Matrix<float, 4, 1> &q,  // Current quaternion estimate needed for Qqq
     float dt)
@@ -464,11 +441,40 @@ void ExtendedKalmanFilter::updateAccelerometer(float accel_x, float accel_y, flo
 {
   // --- EKF Update Step using Accelerometer ---
 
+  // Vibration gate. Attitude information lives in the low-frequency accel;
+  // strong high-frequency energy (prop vibration, especially during motor
+  // spool-up on the ground) shifts the apparent gravity direction while the
+  // norm can stay near g — fusing it drags the attitude estimate off level.
+  // Track a ~20ms low-pass of the accel vector and an EMA of the residual
+  // magnitude, and pause fusion while the residual is large.
+  constexpr float VIBRATION_FILTER_ALPHA = 0.05f;
+  if (!_accel_filter_initialized) {
+    _accel_filter_initialized = true;
+    _accel_lpf[0] = accel_x;
+    _accel_lpf[1] = accel_y;
+    _accel_lpf[2] = accel_z;
+    _accel_vibration = 0.0f;
+  }
+  _accel_lpf[0] += VIBRATION_FILTER_ALPHA * (accel_x - _accel_lpf[0]);
+  _accel_lpf[1] += VIBRATION_FILTER_ALPHA * (accel_y - _accel_lpf[1]);
+  _accel_lpf[2] += VIBRATION_FILTER_ALPHA * (accel_z - _accel_lpf[2]);
+  const float hf_x = accel_x - _accel_lpf[0];
+  const float hf_y = accel_y - _accel_lpf[1];
+  const float hf_z = accel_z - _accel_lpf[2];
+  const float hf_mag = std::sqrt(hf_x * hf_x + hf_y * hf_y + hf_z * hf_z);
+  _accel_vibration += VIBRATION_FILTER_ALPHA * (hf_mag - _accel_vibration);
+  if (_accel_vibration > _config.accel_vibration_gate_m_s2) {
+    LOG_DEBUG_PERIODIC_MILLIS(1000, "Skipping accel update, vibration level: %.2f m/s^2", _accel_vibration);
+    return;
+  }
+
   float accel_norm = std::sqrt(accel_x * accel_x + accel_y * accel_y + accel_z * accel_z);
   float expected_gravity = _config.gravity_magnitude;
   float accel_error = std::fabs(accel_norm - expected_gravity);
-  if (accel_error > 5.5f) {  // Tune threshold (e.g., 1.5 m/s^2)
-    LOG_ERROR("Skipping accel update due to high acceleration: %.2f", accel_error);
+  if (accel_error > 2.0f) {
+    // The gravity-direction model only holds in (near-)unaccelerated flight,
+    // so skipping during maneuvers is expected behavior, not an error
+    LOG_DEBUG_PERIODIC_MILLIS(1000, "Skipping accel update due to high acceleration: %.2f", accel_error);
     return;
   }
 
@@ -549,66 +555,107 @@ void ExtendedKalmanFilter::updateAccelerometer(float accel_x, float accel_y, flo
 
 void ExtendedKalmanFilter::updateMagnetometer(float mag_x, float mag_y, float mag_z)
 {
-  //------------------------------------------------------------------
-  // 1.  Build horizontal measurement  z  (body frame, gauss or tesla)
-  //------------------------------------------------------------------
-  Matrix<float, 3, 1> z_body = {{mag_x}, {mag_y}, {0.0f}};  // ← z‑component discarded
-  if (z_body.dot(z_body) < EPSILON) return;                 // bad reading
+  // Yaw-only compass update. The measured field is rotated into the world
+  // frame using the current attitude estimate; if the attitude (including
+  // yaw) were perfect, its horizontal direction would match the reference
+  // field's horizontal direction. The angle between the two is therefore the
+  // yaw error, and is fused as a scalar yaw measurement. Unlike a 3-axis
+  // vector update, this cannot corrupt roll/pitch (which the accelerometer
+  // already observes) no matter how tilted the vehicle is.
 
-  //------------------------------------------------------------------
-  // 2.  Predicted horizontal field  h(q)  in body frame
-  //------------------------------------------------------------------
-  // copy quaternion into an l‑value and normalise (required by your API)
+  Matrix<float, 3, 1> m_body = {{mag_x}, {mag_y}, {mag_z}};
+  float m_norm_sq = m_body.dot(m_body);
+  if (m_norm_sq < EPSILON) return;  // bad reading
+
+  // Learn the typical calibrated field magnitude from the first samples
+  // (motors are off at startup, so the field is clean), then reject samples
+  // that deviate far from it: motor current, nearby ferrous objects, or a
+  // stale calibration. Better to coast on gyro yaw than fuse a distorted
+  // field. The absolute scale doesn't matter — heading only uses direction.
+  constexpr int MAG_NORM_LEARN_SAMPLES = 50;
+  constexpr int MAG_NORM_RELEARN_REJECT_STREAK = 500;
+  float m_norm = std::sqrt(m_norm_sq);
+  if (_mag_norm_sample_count < MAG_NORM_LEARN_SAMPLES) {
+    _mag_norm_sample_count++;
+    _mag_norm_baseline += (m_norm - _mag_norm_baseline) / (float)_mag_norm_sample_count;
+    return;  // don't fuse while the baseline is being learned
+  }
+
+  float magnitude_ratio = m_norm / _mag_norm_baseline;
+  if (magnitude_ratio < 0.6f || magnitude_ratio > 1.4f) {
+    if (++_mag_gate_reject_streak >= MAG_NORM_RELEARN_REJECT_STREAK) {
+      // Sustained rejection means the field magnitude genuinely stepped
+      // (e.g., a recalibration changed the scale) — re-learn the baseline
+      LOG_WARN("Mag field magnitude stepped (ratio %.2f), re-learning baseline", magnitude_ratio);
+      _mag_norm_sample_count = 0;
+      _mag_norm_baseline = 0.0f;
+      _mag_gate_reject_streak = 0;
+    } else {
+      LOG_DEBUG_PERIODIC_MILLIS(1000, "Skipping mag update, field magnitude ratio: %.2f", magnitude_ratio);
+    }
+    return;
+  }
+  _mag_gate_reject_streak = 0;
+  // Slow EMA so the baseline tracks gradual drift (temperature, aging)
+  _mag_norm_baseline += 0.001f * (m_norm - _mag_norm_baseline);
+
   Matrix<float, 4, 1> q = _x.slice<4, 1>(Q0_IDX, 0);
   q = normalizeQuaternion(q);
 
+  // Measured field as seen in the world frame implied by the current attitude
   Matrix<float, 3, 3> R_bw = quaternionToRotationMatrix(q);  // body→world
-  Matrix<float, 3, 1> mag_ref_h = _mag_ref_world;            // copy, then zero z
-  mag_ref_h(2, 0) = 0.0f;
-  Matrix<float, 3, 1> h_body = R_bw.transpose() * mag_ref_h;  // world→body
+  Matrix<float, 3, 1> m_world = R_bw * m_body;
 
-  //------------------------------------------------------------------
-  // 3.  Innovation  y = z – h
-  //------------------------------------------------------------------
-  Matrix<float, 3, 1> y = z_body - h_body;
+  // A usable heading needs a meaningful horizontal component
+  float m_world_h_sq = m_world(0, 0) * m_world(0, 0) + m_world(1, 0) * m_world(1, 0);
+  if (m_world_h_sq < 0.01f * _mag_norm_baseline * _mag_norm_baseline) return;
 
-  //------------------------------------------------------------------
-  // 4.  Jacobian  H   (3×STATE_DIM)  – horizontal only
-  //     We keep the *un‑normalised* vector model for robustness
-  //------------------------------------------------------------------
-  Matrix<float, 3, 4> Hq = _computeVectorJacobian(q, mag_ref_h);  // 3×4
-  Matrix<float, 3, STATE_DIM> H;
-  H.zeros();                        // zero every element
-  H.setSlice<3, 4>(0, Q0_IDX, Hq);  // insert attitude block
+  // Yaw error: angle from the reference horizontal field direction to the
+  // measured horizontal field direction. Positive means our yaw estimate is
+  // too large.
+  float phi_meas = std::atan2(m_world(1, 0), m_world(0, 0));
+  float phi_ref = std::atan2(_mag_ref_world(1, 0), _mag_ref_world(0, 0));
+  float delta_psi = phi_meas - phi_ref;
+  while (delta_psi > (float)M_PI) delta_psi -= 2.0f * (float)M_PI;
+  while (delta_psi < -(float)M_PI) delta_psi += 2.0f * (float)M_PI;
 
-  //------------------------------------------------------------------
-  // 5.  Measurement noise   R   (tune in [field‑unit]²)
-  //------------------------------------------------------------------
-  Matrix<float, 3, 3> R_mat;
-  R_mat.zeros();
-  R_mat(0, 0) = _R_mag;  // e.g.  (30 mG)²  or  (0.003 T)²
-  R_mat(1, 1) = _R_mag;
-  R_mat(2, 2) = _R_mag * 10.0f;  // give z a *very* high variance → effectively ignored
+  // Scalar measurement model: z = psi_measured, h(x) = psi(q), so the
+  // innovation is y = z - h = -delta_psi (wrap already applied above)
+  float y = -delta_psi;
 
-  //------------------------------------------------------------------
-  // 6.  Kalman update   (step‑by‑step so every operand is a Matrix)
-  //------------------------------------------------------------------
-  Matrix<float, 3, 3> S = H * _PCovariance * H.transpose() + R_mat;           // 3×3
-  Matrix<float, STATE_DIM, 3> K = _PCovariance * H.transpose() * S.invert();  // 10×3
+  // Jacobian of yaw wrt the quaternion: psi = atan2(t1, t2)
+  float q0 = q(0, 0), q1 = q(1, 0), q2 = q(2, 0), q3 = q(3, 0);
+  float t1 = 2.0f * (q0 * q3 + q1 * q2);
+  float t2 = q0 * q0 + q1 * q1 - q2 * q2 - q3 * q3;
+  float denom = t1 * t1 + t2 * t2;  // = cos^2(pitch); yaw is unobservable at pitch ±90°
+  if (denom < 1e-4f) return;
 
-  Matrix<float, STATE_DIM, 1> dx = K * y;  // 10×1
-  _x = _x + dx;                            // state update (Matrix + Matrix)
+  Matrix<float, 1, STATE_DIM> H;  // zero-initialized
+  H(0, Q0_IDX) = 2.0f * (t2 * q3 - t1 * q0) / denom;
+  H(0, Q1_IDX) = 2.0f * (t2 * q2 - t1 * q1) / denom;
+  H(0, Q2_IDX) = 2.0f * (t2 * q1 + t1 * q2) / denom;
+  H(0, Q3_IDX) = 2.0f * (t2 * q0 + t1 * q3) / denom;
 
-  Matrix<float, STATE_DIM, STATE_DIM> KH = K * H;  // 10×10
+  Matrix<float, 1, 1> S = H * _PCovariance * H.transpose();
+  S(0, 0) += _R_mag;
+
+  if (S(0, 0) <= 1e-9f) {
+    return;  // Skip update if S is near zero
+  }
+
+  Matrix<float, STATE_DIM, 1> K = _PCovariance * H.transpose() * (1.0f / S(0, 0));
+  _x = _x + K * y;
+
+  // Use Joseph form for covariance update
   Matrix<float, STATE_DIM, STATE_DIM> I = Matrix<float, STATE_DIM, STATE_DIM>::identity();
-  Matrix<float, STATE_DIM, STATE_DIM> I_KH = I - KH;  // 10×10
+  Matrix<float, STATE_DIM, STATE_DIM> I_KH = I - K * H;
+  Matrix<float, 1, 1> R_mag_mat = {{_R_mag}};
+  _PCovariance = I_KH * _PCovariance * I_KH.transpose() + K * R_mag_mat * K.transpose();
 
-  Matrix<float, STATE_DIM, STATE_DIM> P_new = I_KH * _PCovariance * I_KH.transpose() + K * R_mat * K.transpose();
-  _PCovariance = (P_new + P_new.transpose()) * 0.5f;  // force symmetry
+  // Enforce symmetry
+  _PCovariance = (_PCovariance + _PCovariance.transpose()) * 0.5f;
 
-  //------------------------------------------------------------------
-  // 7.  Keep quaternion normalised
-  //------------------------------------------------------------------
+  // Normalize quaternion
   Matrix<float, 4, 1> q_new = _x.slice<4, 1>(Q0_IDX, 0);
   q_new = normalizeQuaternion(q_new);
   _x.setSlice<4, 1>(Q0_IDX, 0, q_new);

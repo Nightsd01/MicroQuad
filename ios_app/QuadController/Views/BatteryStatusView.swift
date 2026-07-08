@@ -68,25 +68,26 @@ struct BatteryStatusView : View {
         // Background
         RoundedRectangle(cornerRadius: 12.0, style: .circular)
           .foregroundColor(.gray.opacity(0.3))
-          .frame(maxWidth: .infinity, maxHeight: 32, alignment: .center)
-        
+          .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
+
         // Static fill bar - This will now be the main battery level indicator
         RoundedRectangle(cornerRadius: 12.0, style: .circular)
           .fill(color) // Use solid color or a consistent opacity like .opacity(0.8)
           .frame(width: geometry.size.width * CGFloat(batPercent), height: geometry.frame(in: .local).height)
-        
+
         // Content overlay
         HStack(spacing: 4) {
           Text(batteryEmoji)
-            .font(.system(size: 16))
+            .font(.system(size: 12))
           Text("\(String(format: "%.2f", status.batteryVoltage ?? 0.0))V")
+            .font(.caption)
             .bold()
             .foregroundColor(.white)
             .shadow(color: .black.opacity(0.3), radius: 1, x: 1, y: 1)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
       }
-      .frame(maxWidth: .infinity, maxHeight: 32, alignment: .center)
+      .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
     }
   }
 }

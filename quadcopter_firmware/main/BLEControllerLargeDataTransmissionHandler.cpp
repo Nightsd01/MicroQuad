@@ -129,6 +129,19 @@ bool BLEControllerLargeDataTransmissionHandler::sendData(BLELargeDataBlobType ty
     return false;
   }
 
+  // Cap queue growth during prolonged stalls/errors. Reject the NEW blob
+  // rather than evicting queued bytes: evicting could cut a partially
+  // transmitted blob and desync the receiver's framing.
+  static constexpr size_t kMaxTxQueueBytes = 8192;
+  if (_txQueue.size() + sizeof(BLELargeDataBlobHeader) + length > kMaxTxQueueBytes) {
+    LOG_ERROR(
+        "L2CAP TX queue full (%u bytes queued), dropping %u-byte blob of type %d",
+        (unsigned)_txQueue.size(),
+        (unsigned)length,
+        (int)type);
+    return false;
+  }
+
   // Build transmission header: [type:1][payload_size:4 bytes LE]
   BLELargeDataBlobHeader header = {
       .type = type,
@@ -177,24 +190,54 @@ bool BLEControllerLargeDataTransmissionHandler::transmitFromQueue()
 
     // Send data over L2CAP channel
     rc = ble_l2cap_send(_channel, om);
-    if (rc != 0) {
+    if (rc == 0 || rc == BLE_HS_ESTALLED) {
+      // NimBLE consumed the SDU in BOTH cases. ESTALLED means the stack ran
+      // out of credits mid-SDU but keeps it and finishes transmission as
+      // credits arrive - these bytes are on the wire. Keeping them queued
+      // would resend them after TX_UNSTALLED, and the duplicate bytes desync
+      // the receiver's [type][size] blob framing permanently.
+      _txQueue.erase(_txQueue.begin(), _txQueue.begin() + bytesToSend);
+      _totalBytesSent += bytesToSend;
       if (rc == BLE_HS_ESTALLED) {
-        // Channel is flow controlled, mark as busy and stop sending
         _txBusy = true;
-        LOG_VERBOSE("L2CAP channel stalled, will resume on TX_UNSTALLED");
+        LOG_INFO("L2CAP channel stalled (flow control), will resume on TX_UNSTALLED");
         return true;
-      } else {
-        LOG_ERROR("Failed to send L2CAP data: %d", rc);
-        os_mbuf_free_chain(om);
-        // Do not keep retrying immediately; leave queued, mark busy to wait for next opportunity
-        _txBusy = true;
-        return false;
       }
+      continue;
     }
 
-    // Successfully queued data for transmission
-    _txQueue.erase(_txQueue.begin(), _txQueue.begin() + bytesToSend);
-    _totalBytesSent += bytesToSend;
+    if (rc == BLE_HS_EBUSY) {
+      // A previous SDU is still in flight (stall race): rejected BEFORE the
+      // stack took ownership, so we must free the mbuf. Keep the bytes
+      // queued - the in-flight SDU guarantees a TX_UNSTALLED that resumes us.
+      os_mbuf_free_chain(om);
+      _txBusy = true;
+      LOG_INFO("L2CAP send busy (SDU in flight), waiting for TX_UNSTALLED");
+      return true;
+    }
+
+    if (rc == BLE_HS_EBADDATA) {
+      // Chunk exceeds peer MTU - also rejected before ownership transfer.
+      // Retrying the identical chunk can never succeed, so drop the queue
+      // (the app side resyncs framing) rather than retry-loop forever.
+      os_mbuf_free_chain(om);
+      LOG_ERROR(
+          "L2CAP chunk of %u bytes exceeds peer MTU, dropping %u queued bytes",
+          (unsigned)bytesToSend,
+          (unsigned)_txQueue.size());
+      _txQueue.clear();
+      return false;
+    }
+
+    // Any other error (typically ENOMEM under mbuf-pool pressure): NimBLE
+    // took ownership and ALREADY FREED the SDU on its internal failure path.
+    // Freeing it here double-frees the mempool block and corrupts the free
+    // list - the exact os_memblock_get LoadProhibited crash this replaced.
+    // No TX_UNSTALLED will fire for a failed fresh send either, so don't set
+    // _txBusy (it would wedge forever); leave the bytes queued and retry on
+    // the next send attempt once the pool drains.
+    LOG_ERROR("Failed to send L2CAP data: %d (leaving %u bytes queued for retry)", rc, (unsigned)_txQueue.size());
+    return false;
   }
 
   return true;
@@ -395,8 +438,15 @@ int BLEControllerLargeDataTransmissionHandler::l2capEventCallback(struct ble_l2c
     }
 
     case BLE_L2CAP_EVENT_COC_TX_UNSTALLED:
-      // Channel is ready to send more data
-      LOG_VERBOSE("L2CAP TX unstalled - resuming transmission");
+      // Channel is ready to send more data. A nonzero status means the stack
+      // failed and DROPPED the in-flight SDU - if that SDU was one chunk of a
+      // multi-chunk blob, the receiver's framing is now truncated; log loudly
+      // so a desync is diagnosable from serial output.
+      if (event->tx_unstalled.status != 0) {
+        LOG_ERROR("L2CAP TX unstalled with error %d - in-flight SDU was dropped by the stack", event->tx_unstalled.status);
+      } else {
+        LOG_INFO("L2CAP TX unstalled - resuming transmission (%u bytes queued)", (unsigned)handler->_txQueue.size());
+      }
       handler->_txBusy = false;
 
       // Resume transmission from queue

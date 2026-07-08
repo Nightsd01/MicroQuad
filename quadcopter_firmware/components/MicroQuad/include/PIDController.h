@@ -35,6 +35,11 @@ class PIDController
 
   double computeOutput(const gains_t &gains, double current, double set, double timeSeconds);
 
+  // Clears integral, derivative history, and timing state. Called at every
+  // liftoff so error accumulated while sitting on the ground cannot kick the
+  // vehicle sideways the moment it becomes airborne.
+  void reset();
+
  private:
   DebugHelper *_helper;
   double _previousError;

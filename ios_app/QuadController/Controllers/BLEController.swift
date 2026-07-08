@@ -70,6 +70,11 @@ class BLEController : NSObject, CBCentralManagerDelegate, CBPeripheralDelegate, 
   var debugDataExpectedBytes = 0
   var receivingGyroCalibrationData = false
   var debugPacketResponseTimer : Timer?
+  var connectionMonitorTimer : Timer?
+  var lastTelemetryReceivedDate : Date?
+  // True while telemetry batches are actively arriving (received within the
+  // last 2s) - distinct from the telemetry characteristic merely existing
+  @Published var telemetryLive = false
   @Published var receivingDebugData = false
   @Published var transferProgress = 0.0
   
@@ -210,11 +215,14 @@ class BLEController : NSObject, CBCentralManagerDelegate, CBPeripheralDelegate, 
 
     device?.delegate = self
     device?.discoverServices([CBUUID(string: BLEController.serviceUUID)])
+    startConnectionMonitor()
   }
-  
+
   func centralManager(_ central: CBCentralManager, didDisconnectPeripheral peripheral: CBPeripheral, error: Error?) {
     connected = false
     connectionState = .disconnected
+    stopConnectionMonitor()
+    quadStatus.droneStage = nil
     updateDelegateState()
     device = nil
 
@@ -235,7 +243,40 @@ class BLEController : NSObject, CBCentralManagerDelegate, CBPeripheralDelegate, 
   
   func centralManager(_ central: CBCentralManager, didFailToConnect peripheral: CBPeripheral, error: Error?) {
     connectionState = .disconnected
+    stopConnectionMonitor()
     updateDelegateState()
+  }
+
+  var deviceName: String {
+    device?.name ?? "Drone"
+  }
+
+  // Polls RSSI (didReadRSSI only fires per explicit readRSSI() call) and
+  // derives telemetry liveness from the last batch arrival time
+  private func startConnectionMonitor() {
+    connectionMonitorTimer?.invalidate()
+    device?.readRSSI()
+    connectionMonitorTimer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in
+      guard let self = self else { return }
+      self.device?.readRSSI()
+      let live: Bool
+      if let last = self.lastTelemetryReceivedDate {
+        live = Date().timeIntervalSince(last) < 2.0
+      } else {
+        live = false
+      }
+      if live != self.telemetryLive {
+        self.telemetryLive = live
+      }
+    }
+  }
+
+  private func stopConnectionMonitor() {
+    connectionMonitorTimer?.invalidate()
+    connectionMonitorTimer = nil
+    quadStatus.rssi = nil
+    lastTelemetryReceivedDate = nil
+    telemetryLive = false
   }
   
   // CBPeripheralDelegate
@@ -457,6 +498,8 @@ class BLEController : NSObject, CBCentralManagerDelegate, CBPeripheralDelegate, 
   }
   
   func peripheral(_ peripheral: CBPeripheral, didReadRSSI RSSI: NSNumber, error: Error?) {
+    // 127 is the BLE spec's "RSSI unavailable" sentinel
+    guard error == nil, RSSI.intValue < 0 else { return }
     quadStatus.rssi = RSSI.doubleValue
   }
   

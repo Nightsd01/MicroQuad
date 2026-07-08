@@ -10,14 +10,58 @@ import SwiftUI
 private class PreviousControlValues {
   var x = 0.0
   var y = 0.0
-  
+
   init(x : Double, y : Double) {
     self.x = x
     self.y = y
   }
 }
 
-struct ContentView: View, ControllerViewDelegate, BLEControllerDelegate {
+// Forwards stick updates to the connected BLEController.
+//
+// This must be a reference type: ControllerView stores its delegate as a
+// copied existential, and routing through the ContentView struct captured a
+// copy made in init — before the view was installed — whose @StateObject
+// `controller` resolved to a fresh, disconnected BLEController instead of the
+// connected one, silently dropping every control packet (motors armed but
+// never responded to throttle). The real controller is injected in .onAppear,
+// the same pattern used by the other controller objects.
+private class StickUpdateForwarder: ControllerViewDelegate {
+  var bleController: BLEController?
+  var leftStickControllerId = -1
+
+  private let leftStickValues = PreviousControlValues(x : 0.0, y : 127.5)
+  private let rightStickValues = PreviousControlValues(x : 127.5, y : 127.5)
+
+  private func scaled(_ value : Double) -> Double {
+    return (value * 255.0)
+  }
+
+  func updatedStickLocation(_ sender : ControllerView, x : Double, y : Double, endGesture : Bool) {
+    if (sender.controllerId == leftStickControllerId) {
+      leftStickValues.x = scaled(x)
+      leftStickValues.y = scaled(y)
+    } else {
+      rightStickValues.x = scaled(x)
+      rightStickValues.y = scaled(y)
+    }
+    guard let controller = bleController else {
+      print("Stick update dropped: BLEController not injected yet")
+      return
+    }
+    controller.sendControlUpdate(
+      StickUpdateParams(
+        throttle: leftStickValues.y,
+        yaw: leftStickValues.x,
+        pitch: rightStickValues.y,
+        roll: rightStickValues.x
+      ),
+      endGesture: endGesture
+    )
+  }
+}
+
+struct ContentView: View, BLEControllerDelegate {
   
   @StateObject private var controller = BLEController()
   @ObservedObject var joystickController = BluetoothStickController()
@@ -27,8 +71,7 @@ struct ContentView: View, ControllerViewDelegate, BLEControllerDelegate {
   @ObservedObject var magnetometerMotorCalibrationController = CalibrationController(calibrationType: .MagnetometerMotorsCompensation)
   @State private var showingPopover = false
   @State private var showingPIDCalibrationPopover = false
-  @State fileprivate var leftStickValues = PreviousControlValues(x : 0.0, y : 127.5)
-  @State fileprivate var rightStickValues = PreviousControlValues(x : 127.5, y : 127.5)
+  private let stickForwarder = StickUpdateForwarder()
   @State private var recordingDebugData = false
   @State private var showingDebugMenu = false
   
@@ -69,8 +112,9 @@ struct ContentView: View, ControllerViewDelegate, BLEControllerDelegate {
         axis: .none,
         stickType: .right),
       joystickController)
-    leftStick.controlDelegate = self
-    rightStick.controlDelegate = self
+    leftStick.controlDelegate = stickForwarder
+    rightStick.controlDelegate = stickForwarder
+    stickForwarder.leftStickControllerId = leftStick.controllerId
     joystickController.armStatusListener = armStatusController
   }
   
@@ -97,15 +141,8 @@ struct ContentView: View, ControllerViewDelegate, BLEControllerDelegate {
   var body: some View {
     ZStack {
       VStack {
-        HStack {
-          Spacer()
-          Text("Connection: ").bold()
-          Text(self.controller.bleStatus)
-          Spacer()
-          Text("Controller: ").bold()
-          Text(self.joystickController.isConnected ? "Connected" : "Disconnected")
-          Spacer()
-        }
+        StatusBarView(controller)
+          .padding(.top, 4)
         HStack {
           Spacer()
           leftStick
@@ -227,6 +264,9 @@ struct ContentView: View, ControllerViewDelegate, BLEControllerDelegate {
       armStatusController.provideBLEController(controller)
       joystickController.provideBLEController(controller)
       controller.updateArmStatusListener(armStatusController)
+      // Inject the installed controller into the stick forwarder — accessing
+      // the @StateObject is only safe once the view is installed
+      stickForwarder.bleController = controller
     }
   }
   
@@ -236,30 +276,6 @@ struct ContentView: View, ControllerViewDelegate, BLEControllerDelegate {
   
   private func updated(motor: Int, value: Double) {
     controller.manualMotorDebugSpeed(motor: motor, speed: value)
-  }
-  
-  private func scaled(_ value : Double) -> Double {
-    return (value * 255.0)
-  }
-  
-  // ControllerViewDelegate - Functions
-  func updatedStickLocation(_ sender : ControllerView, x : Double, y : Double, endGesture : Bool) {
-    if (sender.controllerId == leftStick.controllerId) {
-      leftStickValues.x = scaled(x)
-      leftStickValues.y = scaled(y)
-    } else {
-      rightStickValues.x = scaled(x)
-      rightStickValues.y = scaled(y)
-    }
-    controller.sendControlUpdate(
-      StickUpdateParams(
-        throttle: leftStickValues.y,
-        yaw: leftStickValues.x,
-        pitch: rightStickValues.y,
-        roll: rightStickValues.x
-      ),
-      endGesture: endGesture
-    )
   }
   
   // TODO: do something with these

@@ -132,7 +132,9 @@ public:
    uint32_t age() const    { return valid ? millis() - lastCommitTime : (uint32_t)ULONG_MAX; }
    int32_t value()         { updated = false; return val; }
 
-   TinyGPSDecimal() : valid(false), updated(false), val(0)
+   // newval must be initialized: empty NMEA fields (e.g. HDOP before a fix)
+   // skip set(), but commit() still copies newval into val and marks it valid
+   TinyGPSDecimal() : valid(false), updated(false), val(0), newval(0)
    {}
 
 private:
@@ -152,7 +154,7 @@ public:
    uint32_t age() const    { return valid ? millis() - lastCommitTime : (uint32_t)ULONG_MAX; }
    uint32_t value()        { updated = false; return val; }
 
-   TinyGPSInteger() : valid(false), updated(false), val(0)
+   TinyGPSInteger() : valid(false), updated(false), val(0), newval(0)
    {}
 
 private:

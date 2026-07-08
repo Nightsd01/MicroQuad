@@ -20,7 +20,10 @@ static void handleInterrupt(void) { _gotInterrupt = true; }
 #define UPDATE_RATE_GYRO_HZ ICM42688::ODR::odr1k
 #define UPDATE_RATE_ACCEL_HZ ICM42688::ODR::odr1k
 
-#define ACCEL_FSR ICM42688::AccelFS::gpm4
+// ±16g: prop vibration transmitted through the frame routinely peaks past
+// ±4g; clipping rectifies the vibration into a DC accel bias that corrupts
+// the attitude estimate exactly during motor spool-up
+#define ACCEL_FSR ICM42688::AccelFS::gpm16
 
 #define INT16T_MAX 32768.0f
 

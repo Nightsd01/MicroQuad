@@ -100,6 +100,22 @@ void MotionDetector::imuUpdate(const imu_update_t& data, uint64_t current_micros
   bool motion_condition_met = checkMotionCondition(filt_gx, filt_gy, filt_gz, filt_ax, filt_ay, filt_az);
   bool upright_condition_met = checkUprightCondition(filt_ax, filt_ay, filt_az);
 
+  // Periodic diagnostic: this detector gates the quick gyro calibration (and
+  // therefore motor setup), so make the live values visible while waiting
+  LOG_INFO_PERIODIC_MILLIS(
+      2000,
+      "MotionDetector: inMotion=%d upright=%d | gyro=(%.1f, %.1f, %.1f)dps accel=(%.3f, %.3f, %.3f)g |mag-1|=%.3fg",
+      isInMotion,
+      isUpright,
+      filt_gx,
+      filt_gy,
+      filt_gz,
+      filt_ax,
+      filt_ay,
+      filt_az,
+      std::fabs(std::sqrt(filt_ax * filt_ax + filt_ay * filt_ay + filt_az * filt_az) -
+                _config.accel_stationary_magnitude_g));
+
   // Initialize timers on the very first valid filtered data check if not already set
   // (Removed redundant init logic here, handled at _filters_initialized transition)
 

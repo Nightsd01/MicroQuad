@@ -27,6 +27,7 @@
 #include "MotorMagCompensationHandler.h"
 #include "PIDPreferences.h"
 #include "PersistentKeyValueStore.h"
+#include "PersistentKeysCommon.h"
 #include "TelemetryController.h"
 #include "VL53Manager.h"
 #include "esp_log.h"
@@ -114,6 +115,14 @@ static Barometer _barometer;
 static bool _receivedAltitudeUpdate = false;
 static float _relativeAltitudeMeters = 0.0f;
 
+// Fresh-sample flags: each sensor is fused into the EKF only when a new
+// sample has arrived since the last fusion. Re-fusing a stale sample every
+// IMU cycle would count it as new independent evidence, collapsing the
+// filter covariance and drowning out the other sensors.
+static bool _baroSampleFresh = false;
+static bool _rangefinderSampleFresh = false;
+static bool _magSampleFresh = false;
+
 static GPSQuickStartupController *_gpsQuickStartupController = nullptr;
 static GPSService *_gpsService = nullptr;
 
@@ -185,6 +194,11 @@ static void updateMotors(motor_outputs_t outputs)
 static void _updateArmStatus(void)
 {
   if (_speedControllers.size() == 0) {
+    // Motors are only set up after the quick gyro calibration completes; an
+    // arm request before that would otherwise be silently ignored
+    if (_armed) {
+      LOG_WARN("Arm requested before motor setup (quick gyro calibration incomplete) - motors will NOT respond");
+    }
     return;
   }
   if (_armed && !_completedFirstArm) {
@@ -259,6 +273,8 @@ static void _gotMagUpdate(mag_update_t update)
     _helper->magValuesPostMotorMagCompCalibration[2] = _magValues.z;
     _helper->magValuesPostMotorMagCompCalibration[3] = _magValues.heading;
   }
+
+  _magSampleFresh = true;
 
   EXECUTE_PERIODIC(1000, {
     LOG_INFO("Sending mag update with heading %f, from update %f", _magValues.heading, update.heading);
@@ -389,6 +405,13 @@ static void _handleCalibration(CalibrationType type, CalibrationResponse respons
     case CalibrationType::AccelerometerGyro: {
       std::map<CalibrationResponse, std::function<void(void)>> handlers =
           _imu->calibrationHandlers([](CalibrationRequest request) {
+            if (request == CalibrationRequest::Complete) {
+              // New hardware accel offsets invalidate the stored fine level
+              // trim; zero it so it re-captures on the next level-surface boot
+              _persistentKvStore.setValue(
+                  PersistentKeysCommon::LEVEL_TRIM_GRAVITY, std::vector<float>{0.0f, 0.0f, 0.0f});
+              LOG_INFO("Accel offsets recalibrated - stored level trim cleared");
+            }
             _bluetoothController.sendCalibrationUpdate(CalibrationType::AccelerometerGyro, request);
           });
       LOG_INFO("Handling calibration response %d", response);
@@ -424,8 +447,66 @@ static Vector3f _applyMisalignment(const Vector3f &v, const Matrix<float, 3, 3> 
       .z = mat(2, 0) * v.x + mat(2, 1) * v.y + mat(2, 2) * v.z};
 }
 
+// Fine level trim: cancels accelerometer bias / residual mounting error,
+// which otherwise shifts the estimator's idea of "level" by a degree or two
+// and makes the controller hold a real tilt (a constant sideways drift).
+//
+// IMPORTANT: at a single resting orientation, sensor bias and genuine
+// surface tilt are indistinguishable — and this vehicle usually rests
+// tilted on its battery connector. So the trim is captured ONCE from a
+// boot on a credibly level surface (measured rest tilt <= 2.5 degrees) and
+// persisted; field boots load the stored trim and never let the takeoff
+// surface redefine "level". Resting tilt at the field is then correctly
+// *reported* by the estimator, and the controller's takeoff attitude blend
+// handles lifting off from it.
+static Matrix<float, 3, 3> _levelTrimMatrix = Matrix<float, 3, 3>::identity();
+static bool _computedLevelTrim = false;
+static Vector3f _preTakeoffAccelSum = {0.0f, 0.0f, 0.0f};
+static uint32_t _preTakeoffAccelSampleCount = 0;
+static constexpr uint32_t kMinLevelTrimSamples = 500;
+static constexpr float kMaxAutoCaptureTrimDegrees = 2.5f;
+
+// Builds the rotation taking the measured rest-gravity direction onto
+// (0, 0, 1) via Rodrigues' formula. Returns false for implausible inputs.
+static bool _computeLevelTrimMatrix(
+    const Vector3f &avgAccelG, Matrix<float, 3, 3> &outTrim, float &outTiltDeg)
+{
+  const float norm =
+      std::sqrt(avgAccelG.x * avgAccelG.x + avgAccelG.y * avgAccelG.y + avgAccelG.z * avgAccelG.z);
+  if (norm < 0.5f || norm > 1.5f) {
+    return false;  // not a plausible 1g rest vector
+  }
+  const float ax = avgAccelG.x / norm;
+  const float ay = avgAccelG.y / norm;
+  const float az = avgAccelG.z / norm;
+
+  const float c = az;                    // cos(tilt)
+  const float s_sq = ax * ax + ay * ay;  // sin^2(tilt)
+  outTiltDeg = RAD_TO_DEGS(std::atan2(std::sqrt(s_sq), c));
+
+  if (s_sq < 1e-12f) {
+    outTrim = Matrix<float, 3, 3>::identity();
+    return true;
+  }
+  if (c <= 0.0f) {
+    return false;  // sitting on its head — refuse
+  }
+
+  // Rotation axis v = a x z = (ay, -ax, 0); R = I + [v]x + [v]x^2 (1-c)/s^2
+  const float k = (1.0f - c) / s_sq;
+  outTrim(0, 0) = 1.0f - k * ax * ax;
+  outTrim(0, 1) = -k * ax * ay;
+  outTrim(0, 2) = -ax;
+  outTrim(1, 0) = -k * ax * ay;
+  outTrim(1, 1) = 1.0f - k * ay * ay;
+  outTrim(1, 2) = -ay;
+  outTrim(2, 0) = ax;
+  outTrim(2, 1) = ay;
+  outTrim(2, 2) = c;
+  return true;
+}
+
 static float _heightMetersRangefinderEstimate = 0.0f;
-static bool _setRangefinderHeightEstimate = false;
 static uint64_t _previousMicros = 0;
 static bool _receivedFirstImuUpdate = false;
 static bool _computedEuler = false;
@@ -448,8 +529,81 @@ static void _receivedIMUUpdate(imu_update_t update)
 
   if (!_imu->completedQuickCalibration) {
     _motionDetector.imuUpdate(update, micros());
+    // Accumulate the resting gravity direction (only over a contiguous
+    // still-and-upright window) for the level trim computed below
+    if (!_motionDetector.isInMotion && _motionDetector.isUpright) {
+      _preTakeoffAccelSum.x += accelerometer.x;
+      _preTakeoffAccelSum.y += accelerometer.y;
+      _preTakeoffAccelSum.z += accelerometer.z;
+      _preTakeoffAccelSampleCount++;
+    } else {
+      _preTakeoffAccelSum = {0.0f, 0.0f, 0.0f};
+      _preTakeoffAccelSampleCount = 0;
+    }
     return;
   }
+
+  if (!_computedLevelTrim) {
+    _computedLevelTrim = true;
+
+    // Load the persisted trim (captured on a known-level surface)
+    bool haveStoredTrim = false;
+    Vector3f storedAvg = {0.0f, 0.0f, 0.0f};
+    if (_persistentKvStore.hasValueForKey(PersistentKeysCommon::LEVEL_TRIM_GRAVITY)) {
+      std::vector<float> g = _persistentKvStore.getValue<float>(PersistentKeysCommon::LEVEL_TRIM_GRAVITY, 3);
+      storedAvg = {g[0], g[1], g[2]};
+      float storedTiltDeg = 0.0f;
+      if (_computeLevelTrimMatrix(storedAvg, _levelTrimMatrix, storedTiltDeg)) {
+        haveStoredTrim = true;
+        LOG_INFO("Loaded stored level trim: %.2f degrees", storedTiltDeg);
+      }
+    }
+
+    // If this boot's resting measurement is credibly a level surface, use it
+    // to refresh the stored trim so it tracks accel bias drift (temperature,
+    // aging). Blended 50/50 with the previous value so a single odd boot
+    // cannot poison it. A large rest tilt (battery connector, slope) is
+    // never trusted to define "level".
+    float tiltDeg = 0.0f;
+    const float sampleCount = (float)MAX(_preTakeoffAccelSampleCount, 1u);
+    Vector3f avgAccel = {
+        _preTakeoffAccelSum.x / sampleCount,
+        _preTakeoffAccelSum.y / sampleCount,
+        _preTakeoffAccelSum.z / sampleCount};
+    Matrix<float, 3, 3> measuredTrim;
+    const bool measurementCredible = _preTakeoffAccelSampleCount >= kMinLevelTrimSamples &&
+                                     _computeLevelTrimMatrix(avgAccel, measuredTrim, tiltDeg) &&
+                                     tiltDeg <= kMaxAutoCaptureTrimDegrees;
+
+    if (measurementCredible) {
+      Vector3f newAvg = avgAccel;
+      if (haveStoredTrim) {
+        newAvg = {
+            0.5f * (storedAvg.x + avgAccel.x),
+            0.5f * (storedAvg.y + avgAccel.y),
+            0.5f * (storedAvg.z + avgAccel.z)};
+      }
+      float appliedTiltDeg = 0.0f;
+      if (_computeLevelTrimMatrix(newAvg, _levelTrimMatrix, appliedTiltDeg)) {
+        _persistentKvStore.setValue(
+            PersistentKeysCommon::LEVEL_TRIM_GRAVITY, std::vector<float>{newAvg.x, newAvg.y, newAvg.z});
+        LOG_INFO(
+            "Level trim %s: %.2f degrees (this boot measured %.2f)",
+            haveStoredTrim ? "refreshed" : "captured",
+            appliedTiltDeg,
+            tiltDeg);
+      }
+    } else if (!haveStoredTrim) {
+      _levelTrimMatrix = Matrix<float, 3, 3>::identity();
+      LOG_WARN(
+          "Rest tilt %.1f degrees looks like a tilted surface - no level trim applied. "
+          "Boot once on a level surface to calibrate.",
+          tiltDeg);
+    }
+  }
+  gyroscope = _applyMisalignment(gyroscope, _levelTrimMatrix);
+  accelerometer = _applyMisalignment(accelerometer, _levelTrimMatrix);
+
   _extendedKalmanFilter.predict(
       gyroscope.x,
       gyroscope.y,
@@ -459,17 +613,28 @@ static void _receivedIMUUpdate(imu_update_t update)
       accelerometer.z * STANDARD_GRAVITY,
       deltaTimeSeconds);
 
-  if (_receivedAltitudeUpdate && std::isfinite(_relativeAltitudeMeters) && _relativeAltitudeMeters >= 0.0f &&
-      _imu->completedQuickCalibration) {
-    _extendedKalmanFilter.updateBarometer(_relativeAltitudeMeters);
+  if (_baroSampleFresh) {
+    _baroSampleFresh = false;
+    // Note: negative relative altitude is a legitimate reading (baro noise
+    // spans zero at ground level), so only non-finite values are rejected
+    if (std::isfinite(_relativeAltitudeMeters)) {
+      _extendedKalmanFilter.updateBarometer(_relativeAltitudeMeters);
+    }
   }
 
-  if (_setRangefinderHeightEstimate && std::isfinite(_heightMetersRangefinderEstimate) &&
-      _imu->completedQuickCalibration) {
-    _extendedKalmanFilter.updateRangefinder(_heightMetersRangefinderEstimate);
+  if (_rangefinderSampleFresh) {
+    _rangefinderSampleFresh = false;
+    // NaN means the rangefinder has no valid reading right now (out of range,
+    // bad signal, excessive tilt) and the barometer is the sole altitude source
+    if (std::isfinite(_heightMetersRangefinderEstimate)) {
+      _extendedKalmanFilter.updateRangefinder(_heightMetersRangefinderEstimate);
+    }
   }
 
-  _extendedKalmanFilter.updateMagnetometer(_magValues.x, _magValues.y, _magValues.z);
+  if (_magSampleFresh) {
+    _magSampleFresh = false;
+    _extendedKalmanFilter.updateMagnetometer(_magValues.x, _magValues.y, _magValues.z);
+  }
 
   // NOTE: Due to all the matrix allocations, we cannot combine this with
   // predict() because of the limited stack size on the ESP32
@@ -493,6 +658,15 @@ static void _receivedIMUUpdate(imu_update_t update)
   };
 
   _vl53Manager.updatedAttitude(_euler);
+
+  LOG_INFO_PERIODIC_MILLIS(
+      1000,
+      "EKF ypr = (%.1f, %.1f, %.1f) deg, alt = %.2f m, velz = %.2f m/s",
+      _euler.yaw,
+      _euler.pitch,
+      _euler.roll,
+      ekfAltitude,
+      ekfVerticalVelocity);
 
   _computedEuler = true;
 
@@ -637,6 +811,7 @@ void setup()
   _barometer.begin(
       [](float relativeAltMeters) {
         _receivedAltitudeUpdate = true;
+        _baroSampleFresh = true;
         _relativeAltitudeMeters = relativeAltMeters;
         _helper->relativeAltitudeBarometer = _relativeAltitudeMeters;
       },
@@ -647,8 +822,10 @@ void setup()
   LOG_INFO("Initializing VL53L1X sensor");
   _vl53Manager.begin(
       [&](float distance) {
-        LOG_INFO("VL53L1X distance: %fm", distance);
-        _setRangefinderHeightEstimate = true;
+        if (std::isfinite(distance)) {
+          LOG_INFO("VL53L1X distance: %fm", distance);
+        }
+        _rangefinderSampleFresh = true;
         _heightMetersRangefinderEstimate = distance;
         _helper->relativeAltitudeVL53 = distance;
       },
@@ -683,7 +860,20 @@ void setup()
     gps_telem_event_t telemData = _gpsService->getTelemetryData();
     _telemetryController->updateTelemetryEvent(TelemetryEvent::GPSFixData, &telemData, sizeof(gps_telem_event_t));
   });
-  _gpsService->begin();
+  // Forward EPO upload progress to the iOS app (drives the QEPO status UI)
+  _gpsService->setEPOStatusCallback([](uint8_t status, uint8_t ackedRecords, uint8_t totalRecords) {
+    struct __attribute__((packed))
+    {
+      uint8_t status;
+      uint8_t ackedRecords;
+      uint8_t totalRecords;
+    } payload = {status, ackedRecords, totalRecords};
+    _telemetryController->updateTelemetryEvent(TelemetryEvent::EPOUploadStatus, &payload, sizeof(payload));
+  });
+
+  if (!_gpsService->begin()) {
+    LOG_ERROR("GPS init failed - see preceding GPS logs for the wiring-vs-baud diagnosis");
+  }
 
   LOG_INFO("Initializing GPS quick startup controller");
   _gpsQuickStartupController = new GPSQuickStartupController(&_bluetoothController, _gpsService);
@@ -865,6 +1055,28 @@ static void _handleFirstStagePreCalibrationIfNeeded(void)
   }
 }
 
+// Coarse stage reported to the app via DeviceStatusUpdate telemetry
+static uint8_t _currentDeviceStatus(void)
+{
+  if (_enteredEmergencyMode) {
+    return DeviceStatusEmergency;
+  }
+  if (_speedControllers.size() > 0) {
+    return DeviceStatusReady;
+  }
+  if (millis() - _quickGyroCalibrationInterruptedTimeMillis < _quickGyroCalibrationInterruptedLEDFlashDurationMillis) {
+    return DeviceStatusCalibrationInterrupted;
+  }
+  if (_imu->isQuickGyroCalibrationInProgress) {
+    return DeviceStatusGyroCalibrating;
+  }
+  if (_imu->completedQuickCalibration) {
+    // Motor attach runs ~10ms after calibration completes via async callback
+    return DeviceStatusReady;
+  }
+  return DeviceStatusWaitingForStillness;
+}
+
 void loop()
 {
   TIMERG0.wdtwprotect.val = 0x50D83AA1;
@@ -880,6 +1092,17 @@ void loop()
     _telemetryController->updateTelemetryEvent(TelemetryEvent::LoopUpdateRate, &_loopCounter, sizeof(uint64_t));
     _loopCounter = 0;
   });
+
+  // Report the flight controller's coarse stage: immediately on change, and
+  // re-sent every second so a client that connects late still gets it
+  static uint8_t _lastSentDeviceStatus = 0xFF;
+  static uint64_t _lastDeviceStatusEmitMillis = 0;
+  uint8_t deviceStatus = _currentDeviceStatus();
+  if (deviceStatus != _lastSentDeviceStatus || timestampMillis - _lastDeviceStatusEmitMillis > 1000) {
+    _lastSentDeviceStatus = deviceStatus;
+    _lastDeviceStatusEmitMillis = timestampMillis;
+    _telemetryController->updateTelemetryEvent(TelemetryEvent::DeviceStatusUpdate, &deviceStatus, sizeof(deviceStatus));
+  }
 
   _telemetryController->loopHandler();
   _compass->loopHandler();
@@ -968,6 +1191,12 @@ void loop()
   }
 
   if (!_startMonitoringPid) {
+    // The flight controller does not run until the first throttle input
+    // above 20 arrives — make that wait (and the live stick value) visible
+    LOG_INFO_PERIODIC_MILLIS(
+        2000,
+        "Flight loop waiting for throttle input (left stick y = %.1f)",
+        _controllerValues.leftStickInput.y);
     if (_recordDebugData) {
       _helper->saveValues(micros());
     }
@@ -1019,6 +1248,17 @@ void loop()
     });
     return;
   }
+
+  // Fresh PID state at every liftoff: error integrated while sitting on the
+  // ground (or garbage from a stale yaw setpoint) would otherwise kick the
+  // vehicle sideways the moment it becomes airborne
+  static bool throttleActive = false;
+  const bool throttleNowActive = _controllerValues.leftStickInput.y >= 20.0f;
+  if (throttleNowActive && !throttleActive) {
+    LOG_INFO("Throttle activated - resetting flight PID state");
+    _controller->reset();
+  }
+  throttleActive = throttleNowActive;
 
   static bool beganRun = false;
   if (!beganRun && _controllerValues.leftStickInput.y < 20.0f) {

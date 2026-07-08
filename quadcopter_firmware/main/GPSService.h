@@ -38,6 +38,10 @@ struct gps_telem_event_t
 // Callback type for GPS fix updates
 using GPSCallback = std::function<void(const gps_fix_info_t&)>;
 
+// Callback for EPO upload progress: (status = EPOUploadTelemetryStatus,
+// ackedRecords, totalRecords)
+using EPOStatusCallback = std::function<void(uint8_t, uint8_t, uint8_t)>;
+
 class GPSService
 {
  public:
@@ -75,17 +79,33 @@ class GPSService
   uint32_t getTimeSinceLastData() const;
 
   // Apply quick startup ephemeris and seed location/time to the GPS module
-  // ephemerisBytes: raw EPO/AGPS payload
+  // ephemerisBytes: raw EPO/AGPS payload, heap-allocated with malloc()
   // latitude/longitude in degrees, currentTimestampSecs in seconds since 1970
-  void applyQuickStartupEphemeris(
+  // Returns true if the upload was accepted - GPSService then owns the buffer
+  // and will free() it when the upload finishes. Returns false if rejected;
+  // the caller keeps ownership.
+  bool applyQuickStartupEphemeris(
       uint8_t* ephemerisBytes, size_t ephemerisSize, double latitude, double longitude, double currentTimestampSecs);
+
+  // Register for EPO upload progress (drives the app's QEPO status UI).
+  // Succeeded fires only after the GPS module ACKed every sent record.
+  void setEPOStatusCallback(EPOStatusCallback callback) { _epoStatusCallback = callback; }
 
  private:
   // GPS module configuration
   const int _rxPin;
   const int _txPin;
   static constexpr int GPS_BAUD_RATE = 115200;
-  static constexpr int GPS_FALLBACK_BAUD_RATE = 9600;
+  static constexpr int GPS_FALLBACK_BAUD_RATE = 9600;  // L96 factory default
+  int _activeBaudRate = 0;
+  bool _serialStarted = false;
+
+  // Effective pins actually used for the UART. Normally == _rxPin/_txPin,
+  // but detection can adopt swapped pins for the boot if it finds the module
+  // wired backwards.
+  int _effRxPin;
+  int _effTxPin;
+  bool _pinsSwapped = false;
 
   // Hardware serial for GPS communication
   HardwareSerial _gpsSerial;
@@ -93,10 +113,17 @@ class GPSService
   // TinyGPS++ object for NMEA parsing
   TinyGPSPlus _gps;
 
+  // Satellites-in-view (GSV term 3), per constellation. This is the sky-view
+  // search health signal - GGA's satellite count stays 0 until a full fix.
+  TinyGPSCustom _gpsSatsInView;
+  TinyGPSCustom _glonassSatsInView;
+
   // Callback for fix updates
   GPSCallback _callback;
 
-  // Connection status
+  // Connection status. "Connected" means checksum-valid NMEA is arriving -
+  // raw UART bytes alone don't count, since a wrong-baud stream still
+  // delivers (garbage) bytes.
   bool _isConnected;
   bool _loggedConnectionStatus = false;
   uint32_t _lastDataReceivedMs;
@@ -104,13 +131,13 @@ class GPSService
   static constexpr uint32_t CONNECTION_TIMEOUT_MS = 10000;         // 10 seconds
   static constexpr uint32_t INITIAL_CONNECTION_TIMEOUT_MS = 5000;  // 5 seconds for initial connection
 
-  // GPS restart status
-  bool _waitingForRestart = false;
-  uint32_t _restartWaitStartMs = 0;
-  static constexpr uint32_t RESTART_TIMEOUT_MS = 5000;  // 5 seconds to wait for restart
+  // RX stream accounting (for wiring-vs-baud diagnosis)
+  uint64_t _rawByteCount = 0;
+  uint32_t _validSentenceCount = 0;
+  uint32_t _garbledLineCount = 0;
 
   // Last known fix
-  gps_fix_info_t _lastFix;
+  gps_fix_info_t _lastFix = {};
 
   // EPO upload state machine
   enum class EPOUploadState
@@ -139,12 +166,27 @@ class GPSService
 
   EPOUploadContext _epoUpload;
 
+  // EPO upload progress accounting. The state machine finishes when the last
+  // record is SENT; ACKs trail behind in the command queue, so the final
+  // verdict is emitted from the ACK path once every sent record resolved.
+  EPOStatusCallback _epoStatusCallback;
+  uint8_t _epoRecordsSent = 0;
+  uint8_t _epoRecordsAcked = 0;
+  uint8_t _epoRecordsFailed = 0;
+  uint8_t _epoTotalRecords = 0;
+  bool _epoAwaitingFinalAcks = false;
+
+  void _emitEPOStatus(uint8_t status);
+  void _epoCountAckResult(bool success);
+  void _maybeEmitEPOFinal();
+
   // Command queue management
   struct GPSCommand
   {
     String command;
     bool waitForAck;
     uint32_t timeoutMs;
+    bool retriedOnce = false;
   };
 
   std::vector<GPSCommand> _commandQueue;
@@ -152,6 +194,7 @@ class GPSService
   uint32_t _ackWaitStartMs = 0;
   uint32_t _currentAckTimeout = 1000;  // Default 1 second timeout
   String _lastSentCommand;
+  bool _lastSentRetried = false;
 
   // Process EPO upload state machine
   void _processEPOUpload();
@@ -159,11 +202,27 @@ class GPSService
   // Send initialization commands to GPS
   void _sendInitCommands();
 
-  // Send initialization commands after GPS restart
-  void _sendInitCommandsAfterRestart();
-
   // Detect and configure GPS baud rate
   bool _detectAndConfigureBaudRate();
+
+  // (Re)open the UART at the given baud and listen for up to listenMs for a
+  // checksum-valid NMEA sentence. Returns true as soon as one is seen.
+  // rawBytesOut (optional) receives the raw byte count observed.
+  // attachTx=false leaves the TX pad unassigned (RX-only listen; safe to use
+  // on a pin that might be driven by the module).
+  bool _listenForValidNMEA(int baudRate, uint32_t listenMs, uint32_t* rawBytesOut, bool attachTx = true);
+
+  // Sample a pin against both internal pulls and log whether it is driven
+  // HIGH (live UART idle), floating (nothing connected/powered), or held LOW
+  // (unpowered device clamping / short)
+  void _logPinLevelDiagnostic(int pin);
+
+  // Command the module (currently communicating at the active serial baud)
+  // to switch to GPS_BAUD_RATE, then verify valid NMEA at the new rate
+  bool _switchModuleToTargetBaud();
+
+  // Validate "$....*XX" NMEA checksum
+  static bool _nmeaChecksumOk(const char* line, size_t len);
 
   // Process parsed GPS data
   void _processGPSData();

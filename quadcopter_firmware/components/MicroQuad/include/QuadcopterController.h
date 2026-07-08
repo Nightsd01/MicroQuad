@@ -16,6 +16,13 @@
 #define MAX_VERTICAL_VELOCITY_METERS_PER_SECOND 1.0f
 #define STEADY_STATE_HOVER_THROTTLE 93.0f  // determined via testing on a 0-255 range
 
+// Takeoff attitude blend: below this throttle stick value the vehicle is
+// assumed grounded and the attitude setpoint holds the resting attitude
+// (so it doesn't fight the ground); above it, the setpoint slews to the
+// stick command over the blend duration. Stick center (hover) is 127.5.
+#define TAKEOFF_BLEND_THROTTLE_STICK_THRESHOLD 120.0f
+#define TAKEOFF_BLEND_DURATION_SECONDS 0.6f
+
 // Defines the range of the controller inputs starting from 0.0f
 #define INPUT_MAX_CONTROLLER_INPUT 255.0f
 #define NUM_MOTORS 4
@@ -66,6 +73,10 @@ class QuadcopterController
       unsigned long timeMicros,
       bool recordData);
 
+  // Resets all PID state and re-captures the yaw setpoint from the current
+  // heading. Call on the throttle-up edge at liftoff.
+  void reset();
+
  private:
   std::array<std::unique_ptr<PIDController>, 3> _angleControllers;
   std::array<std::unique_ptr<PIDController>, 3> _rateControllers;
@@ -77,6 +88,16 @@ class QuadcopterController
   double _yawSetPointRad;
   bool _initializedYawSetPointDegrees = false;
   unsigned long _lastYawUpdateTimeMicros = 0;
+
+  // Takeoff attitude blend state (see reset()): the vehicle often rests
+  // tilted (battery connector on a 60mm frame), so after reset() the
+  // pitch/roll setpoints hold the measured resting attitude while grounded,
+  // then slew to the stick command as it lifts off
+  bool _attitudeBlendActive = false;
+  bool _blendCapturedRestAttitude = false;
+  double _blendRestPitchRad = 0.0;
+  double _blendRestRollRad = 0.0;
+  double _attitudeBlendStartSec = -1.0;
   void _yawUpdate(
       unsigned long currentTimeMicros, const controller_values_t &controllerValues, const imu_output_t &imuValues);
 };

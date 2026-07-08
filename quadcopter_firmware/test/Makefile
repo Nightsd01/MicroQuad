@@ -3,7 +3,7 @@
 
 BUILD_DIR = build
 
-.PHONY: all build test clean configure test-median
+.PHONY: all build test clean configure test-median test-ekf
 
 all: build
 
@@ -21,9 +21,12 @@ test: build
 test-median: build
 	cd $(BUILD_DIR) && ./median_filter_tests
 
+test-ekf: build
+	cd $(BUILD_DIR) && ./ekf_tests
+
 # Alternative: run the test executables directly
 test-direct: build
-	cd $(BUILD_DIR) && ./median_filter_tests
+	cd $(BUILD_DIR) && ./median_filter_tests && ./ekf_tests
 
 clean:
 	rm -rf $(BUILD_DIR)
@@ -35,6 +38,7 @@ help:
 	@echo "  build      - Build the test executables"
 	@echo "  test       - Run all tests using ctest"
 	@echo "  test-median- Run MedianFilter tests only"
+	@echo "  test-ekf   - Run ExtendedKalmanFilter tests only"
 	@echo "  test-direct- Run test executables directly"
 	@echo "  clean      - Remove build directory"
 	@echo "  help       - Show this help" 

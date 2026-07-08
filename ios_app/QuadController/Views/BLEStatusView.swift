@@ -54,15 +54,6 @@ struct BLEStatusView: View {
     VStack {
       VStack {
         Spacer()
-        HStack {
-          BatteryStatusView(status)
-            .frame(maxWidth: .infinity, maxHeight: 32, alignment: .center)
-          Spacer()
-          Button("Reset") {
-            controller.resetQuad()
-          }
-        }
-        Spacer()
         VStack(spacing: 14.0) {
           HStack(spacing: 14.0) {
             MotorStatusView(status: status, motorId: 3)
@@ -134,12 +125,12 @@ struct BLEStatusView: View {
             Text("GPS: ").bold()
             if gps.fixQuality > 0 && (gps.latitude != 0.0 || gps.longitude != 0.0) {
               // Valid fix with coordinates
-              Text("\(formatCoordinate(gps.latitude, isLatitude: true)) \(formatCoordinate(gps.longitude, isLatitude: false))  🛰️\(gps.satellites)  \(hdopEmoji(gps.hdop, fixQuality: gps.fixQuality))\(String(format: "%.1fm", gps.hdop))")
+              Text("\(formatCoordinate(gps.latitude, isLatitude: true)) \(formatCoordinate(gps.longitude, isLatitude: false))  \(hdopEmoji(gps.hdop, fixQuality: gps.fixQuality))\(String(format: "%.1fm", gps.hdop))")
                 .lineLimit(1)
                 .minimumScaleFactor(0.5)
             } else {
               // No valid fix but GPS is responding
-              Text("Searching...  🛰️\(gps.satellites)  \(hdopEmoji(gps.hdop, fixQuality: gps.fixQuality))\(gps.fixQuality != 0 ? String(format: "%.1fm", gps.hdop) : "")")
+              Text("Searching...  \(hdopEmoji(gps.hdop, fixQuality: gps.fixQuality))\(gps.fixQuality != 0 ? String(format: "%.1fm", gps.hdop) : "")")
                 .lineLimit(1)
                 .minimumScaleFactor(0.5)
             }

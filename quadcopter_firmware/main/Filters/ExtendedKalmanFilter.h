@@ -61,17 +61,23 @@ class ExtendedKalmanFilter
     float initial_gyro_bias_uncertainty = 0.01f;
     float initial_baro_bias_uncertainty = 0.5f;
 
-    // Process noise spectral densities (variances added per second)
-    float gyro_noise_density = 0.001f;    // (rad/s)^2 / Hz -> Variance = density * dt
-    float gyro_bias_random_walk = 1e-5f;  // (rad/s^2)^2 / Hz -> Variance = density * dt
-    float velz_Process_noise = 0.1f;      // (m/s^2)^2 / Hz -> Variance = density * dt (Simplified model)
-    float baro_bias_random_walk = 1e-5f;  // (m/s)^2 / Hz -> Variance = density * dt
+    // Process noise densities. NOTE: _calculateQ squares these, i.e.
+    // variance added over dt = value^2 * dt
+    float gyro_noise_density = 0.001f;    // rad/s/sqrt(Hz)
+    float gyro_bias_random_walk = 5e-4f;  // rad/s/sqrt(s) — lets the gyro bias track temperature drift
+    float velz_Process_noise = 0.1f;      // (m/s^2)^2 / Hz — used directly (NOT squared) in _calculateQ
+    float baro_bias_random_walk = 0.05f;  // m/sqrt(s) — lets the baro bias track pressure/temperature drift
 
     // Measurement noise variances (scalar)
-    float accel_noise_variance = 0.05f;  // (m/s^2)^2
-    float mag_noise_variance = 0.001f;   // (normalized units)^2
+    float accel_noise_variance = 0.7f;   // (m/s^2)^2 — includes in-flight vibration, not just bench noise
+    float mag_noise_variance = 0.02f;    // rad^2 — variance of the compass heading (yaw-only update)
     float baro_noise_variance = 1.0f;    // m^2
     float range_noise_variance = 0.01f;  // m^2
+
+    // Attitude fusion pauses while the mean high-frequency accel magnitude
+    // exceeds this (m/s^2): strong vibration shifts the apparent gravity
+    // direction and must not be trusted for attitude
+    float accel_vibration_gate_m_s2 = 2.5f;
 
     // Other constants
     float gravity_magnitude = STANDARD_GRAVITY;  // m/s^2
@@ -100,8 +106,13 @@ class ExtendedKalmanFilter
   // Accelerometer values in G's in meters / (second ^ 2)
   void updateAccelerometer(float accel_x, float accel_y, float accel_z);
 
-  // Update step using magnetometer measurement (for yaw correction)
-  // Magnetometer values in gauss values
+  // Update step using magnetometer measurement (yaw-only): the measured field
+  // is rotated into the world frame with the current attitude and only its
+  // horizontal direction is fused, so the compass cannot corrupt roll/pitch.
+  // Values may be in any consistent calibrated units — the typical field
+  // magnitude is learned from the first samples (motors off ⇒ clean field)
+  // and samples deviating far from it (motor current, nearby iron) are
+  // rejected. Only the field *direction* affects the heading.
   void updateMagnetometer(float mag_x, float mag_y, float mag_z);
 
   // Update step using barometer measurement (for altitude)
@@ -142,7 +153,19 @@ class ExtendedKalmanFilter
   float _R_mag;
   float _R_baro;
   float _R_range_finder;
-  Matrix<float, 3, 1> _mag_ref_world;
+  Matrix<float, 3, 1> _mag_ref_world;  // normalized to unit length
+
+  // Learned typical magnitude of the calibrated field (any units); used to
+  // reject transiently distorted samples in updateMagnetometer
+  float _mag_norm_baseline = 0.0f;
+  int _mag_norm_sample_count = 0;
+  int _mag_gate_reject_streak = 0;
+
+  // Vibration tracking for the accelerometer attitude update: low-pass of
+  // the accel vector and an EMA of the high-frequency residual magnitude
+  float _accel_lpf[3] = {0.0f, 0.0f, 0.0f};
+  float _accel_vibration = 0.0f;
+  bool _accel_filter_initialized = false;
 
   // Configuration parameters
   Config _config;
@@ -164,6 +187,4 @@ class ExtendedKalmanFilter
   Matrix<float, STATE_DIM, STATE_DIM> _calculateQ(
       const Matrix<float, 4, 1>& q,  // Current quaternion estimate needed for Qqq
       float dt);
-
-  Matrix<float, 3, 4> _computeVectorJacobian(const Matrix<float, 4, 1>& q, const Matrix<float, 3, 1>& ref_vec);
 };
