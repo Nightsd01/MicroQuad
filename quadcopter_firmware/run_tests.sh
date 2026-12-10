@@ -1,12 +1,12 @@
 #!/bin/bash
 
-# Filter Test Runner Script
-# Runs comprehensive unit tests for the MedianFilter and ExtendedKalmanFilter components
+# Native Test Runner Script
+# Runs filter, estimator, Alt-Hold controller, and PID regression tests.
 
 set -e  # Exit on any error
 
-echo "🧪 Filter Test Runner"
-echo "===================="
+echo "🧪 Native Test Runner"
+echo "====================="
 
 # Check if we're in the right directory
 if [ ! -d "test" ]; then
@@ -28,7 +28,7 @@ echo "🔨 Building tests..."
 make build
 
 # Run tests
-echo "🚀 Running filter tests..."
+echo "🚀 Running tests..."
 make test
 
 echo ""
@@ -36,10 +36,11 @@ echo "✅ All tests completed successfully!"
 echo ""
 echo "📊 Test Summary:"
 echo "   - MedianFilter: 23 test cases (constructor, sliding window, edge cases, regressions)"
-echo "   - ExtendedKalmanFilter: 9 functional tests (yaw-only mag fusion, altitude"
-echo "     sensor weighting, baro handoff, rejection gates, covariance health)"
+echo "   - ExtendedKalmanFilter/GPS: 119 functional, robustness and fault-recovery tests"
+echo "   - Alt-Hold/PID: 40 state-machine, takeoff-authority, landing-detection, gain, and timing regressions"
 echo ""
 echo "🎯 To run specific tests:"
 echo "   make test-median    # Run MedianFilter tests only"
 echo "   make test-ekf       # Run ExtendedKalmanFilter tests only"
-echo "   make test-direct    # Run test executables directly" 
+echo "   make test-controller # Run Alt-Hold and PID tests only"
+echo "   make test-direct    # Run test executables directly"

@@ -53,6 +53,7 @@ target_link_libraries(median_filter_tests PRIVATE
 add_executable(ekf_tests
     test_extended_kalman_filter.cpp
     ../main/Filters/ExtendedKalmanFilter.cpp
+    ../main/Filters/GPSLocalFrame.cpp
 )
 
 target_include_directories(ekf_tests PRIVATE
@@ -69,9 +70,29 @@ target_link_libraries(ekf_tests PRIVATE
     GTest::gtest_main
 )
 
+# --- Quadcopter controller / Alt-Hold tests ---
+add_executable(controller_tests
+    test_quadcopter_controller.cpp
+    ../components/MicroQuad/src/QuadcopterController.cpp
+    ../components/MicroQuad/src/PIDController.cpp
+)
+
+target_include_directories(controller_tests PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}  # test-local Logger.h mock
+    ../components/MicroQuad/include
+)
+
+target_compile_definitions(controller_tests PRIVATE MATLAB_SIM)
+
+target_link_libraries(controller_tests PRIVATE
+    GTest::gtest
+    GTest::gtest_main
+)
+
 # --- Discover Tests ---
 gtest_discover_tests(median_filter_tests)
 gtest_discover_tests(ekf_tests)
+gtest_discover_tests(controller_tests)
 
 message(STATUS "Filter test project configured. Sources referenced from: ${CMAKE_CURRENT_SOURCE_DIR}/../main")
-message(STATUS "Run tests from build directory using 'ctest' or './median_filter_tests' / './ekf_tests'") 
+message(STATUS "Run tests from build directory using 'ctest'")
