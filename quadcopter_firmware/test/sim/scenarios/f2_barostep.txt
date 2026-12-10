@@ -1,0 +1,30 @@
+bs_3_2.0 | ev | T=60 alt=8 climb=1.5 win_a=30 win_b=45 baro_step_t0=30 baro_step_m=3 baro_step_dur=2.0
+bs_3_2.6 | ev | T=60 alt=8 climb=1.5 win_a=30 win_b=45 baro_step_t0=30 baro_step_m=3 baro_step_dur=2.6
+bs_3_3 | ev | T=60 alt=8 climb=1.5 win_a=30 win_b=45 baro_step_t0=30 baro_step_m=3 baro_step_dur=3
+bs_3_4 | ev | T=60 alt=8 climb=1.5 win_a=30 win_b=45 baro_step_t0=30 baro_step_m=3 baro_step_dur=4
+bs_3_6 | ev | T=60 alt=8 climb=1.5 win_a=30 win_b=45 baro_step_t0=30 baro_step_m=3 baro_step_dur=6
+bs_4_2.0 | ev | T=60 alt=8 climb=1.5 win_a=30 win_b=45 baro_step_t0=30 baro_step_m=4 baro_step_dur=2.0
+bs_4_2.6 | ev | T=60 alt=8 climb=1.5 win_a=30 win_b=45 baro_step_t0=30 baro_step_m=4 baro_step_dur=2.6
+bs_4_3 | ev | T=60 alt=8 climb=1.5 win_a=30 win_b=45 baro_step_t0=30 baro_step_m=4 baro_step_dur=3
+bs_4_4 | ev | T=60 alt=8 climb=1.5 win_a=30 win_b=45 baro_step_t0=30 baro_step_m=4 baro_step_dur=4
+bs_4_6 | ev | T=60 alt=8 climb=1.5 win_a=30 win_b=45 baro_step_t0=30 baro_step_m=4 baro_step_dur=6
+bs_5_2.0 | ev | T=60 alt=8 climb=1.5 win_a=30 win_b=45 baro_step_t0=30 baro_step_m=5 baro_step_dur=2.0
+bs_5_2.6 | ev | T=60 alt=8 climb=1.5 win_a=30 win_b=45 baro_step_t0=30 baro_step_m=5 baro_step_dur=2.6
+bs_5_3 | ev | T=60 alt=8 climb=1.5 win_a=30 win_b=45 baro_step_t0=30 baro_step_m=5 baro_step_dur=3
+bs_5_4 | ev | T=60 alt=8 climb=1.5 win_a=30 win_b=45 baro_step_t0=30 baro_step_m=5 baro_step_dur=4
+bs_5_6 | ev | T=60 alt=8 climb=1.5 win_a=30 win_b=45 baro_step_t0=30 baro_step_m=5 baro_step_dur=6
+bs_8_2.0 | ev | T=60 alt=8 climb=1.5 win_a=30 win_b=45 baro_step_t0=30 baro_step_m=8 baro_step_dur=2.0
+bs_8_2.6 | ev | T=60 alt=8 climb=1.5 win_a=30 win_b=45 baro_step_t0=30 baro_step_m=8 baro_step_dur=2.6
+bs_8_3 | ev | T=60 alt=8 climb=1.5 win_a=30 win_b=45 baro_step_t0=30 baro_step_m=8 baro_step_dur=3
+bs_8_4 | ev | T=60 alt=8 climb=1.5 win_a=30 win_b=45 baro_step_t0=30 baro_step_m=8 baro_step_dur=4
+bs_8_6 | ev | T=60 alt=8 climb=1.5 win_a=30 win_b=45 baro_step_t0=30 baro_step_m=8 baro_step_dur=6
+bs_-5_2.0 | ev | T=60 alt=8 climb=1.5 win_a=30 win_b=45 baro_step_t0=30 baro_step_m=-5 baro_step_dur=2.0
+bs_-5_2.6 | ev | T=60 alt=8 climb=1.5 win_a=30 win_b=45 baro_step_t0=30 baro_step_m=-5 baro_step_dur=2.6
+bs_-5_3 | ev | T=60 alt=8 climb=1.5 win_a=30 win_b=45 baro_step_t0=30 baro_step_m=-5 baro_step_dur=3
+bs_-5_4 | ev | T=60 alt=8 climb=1.5 win_a=30 win_b=45 baro_step_t0=30 baro_step_m=-5 baro_step_dur=4
+bs_-5_6 | ev | T=60 alt=8 climb=1.5 win_a=30 win_b=45 baro_step_t0=30 baro_step_m=-5 baro_step_dur=6
+bs_5_3_ramp0.5 | ev | T=60 alt=8 climb=1.5 win_a=30 win_b=45 baro_step_t0=30 baro_step_m=5 baro_step_dur=3.5 baro_step_ramp=0.5
+bs_5_3_ramp1 | ev | T=60 alt=8 climb=1.5 win_a=30 win_b=45 baro_step_t0=30 baro_step_m=5 baro_step_dur=3.5 baro_step_ramp=1
+bs_5_3_ramp2 | ev | T=60 alt=8 climb=1.5 win_a=30 win_b=45 baro_step_t0=30 baro_step_m=5 baro_step_dur=3.5 baro_step_ramp=2
+bs_5_rep | ev | T=90 alt=8 climb=1.5 win_a=30 win_b=90 baro_step_t0=30 baro_step_m=5 baro_step_dur=3 baro_step_period=8
+bs_4_rep_gentle | ev | T=90 man=1 alt=8 climb=1.5 win_a=30 win_b=90 baro_step_t0=30 baro_step_m=4 baro_step_dur=3 baro_step_period=7

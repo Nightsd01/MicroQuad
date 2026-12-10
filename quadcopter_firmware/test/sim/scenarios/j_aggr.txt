@@ -1,0 +1,26 @@
+# long flights without GPS: any recoveries? (30 min gentle; 20 min aggressive; 20 min hover)
+long_gentle_30min | fly | T=1800 man=1
+long_aggr_20min | fly | T=1200 man=2
+long_hover_20min | fly | T=1200
+# yaw spins at 20 s: 360 deg/s for 4 s, 720 deg/s for 3 s (gyro full scale is 500 deg/s), 450 for 4 s
+spin360 | ev | T=50 spin_t0=20 spin_dur=4 spin_dps=360 win_a=20 win_b=30
+spin450 | ev | T=50 spin_t0=20 spin_dur=4 spin_dps=450 win_a=20 win_b=30
+spin720 | ev | T=50 spin_t0=20 spin_dur=3 spin_dps=720 win_a=20 win_b=30
+spin360_tilt | ev | T=50 spin_t0=20 spin_dur=4 spin_dps=360 sus_t0=19 sus_dur=7 sus_deg=25 win_a=20 win_b=30
+spin360_mf10 | ev | T=50 spin_t0=20 spin_dur=4 spin_dps=360 motor_field=1.0 win_a=20 win_b=30
+# flips: full roll at 400 deg/s and 700 deg/s (above gyro range), full pitch at 400 deg/s (through pitch 90); at 6 m altitude
+flip_roll400 | ev | T=50 alt=6 climb=1.5 flip_t0=20 flip_dps=400 flip_axis=0 win_a=20 win_b=30
+flip_roll700 | ev | T=50 alt=6 climb=1.5 flip_t0=20 flip_dps=700 flip_axis=0 win_a=20 win_b=30
+flip_pitch400 | ev | T=50 alt=6 climb=1.5 flip_t0=20 flip_dps=400 flip_axis=1 win_a=20 win_b=30
+flip_roll400_x3 | ev | T=50 alt=6 climb=1.5 flip_t0=20 flip_dps=400 flip_axis=0 flip_turns=3 win_a=20 win_b=30
+# large tilt held: 50 deg pitch for 10 s (accelerating), 70 deg for 3 s (beyond the 60 deg rangefinder tilt limit)
+tilt50_10s | ev | T=50 sus_t0=20 sus_dur=10 sus_deg=50 win_a=20 win_b=35
+tilt70_3s | ev | T=50 alt=6 climb=1.5 sus_t0=20 sus_dur=3 sus_deg=70 win_a=20 win_b=30
+# sustained coordinated turn: 45 deg bank with 45 deg/s yaw for 60 s (accel norm gate closed most of the time), with / without compass
+turn45_60s | ev | T=100 sus_t0=20 sus_dur=60 sus_deg=0 sus_roll_deg=45 spin_t0=20 spin_dur=60 spin_dps=45 win_a=20 win_b=85
+turn45_60s_nomag | ev | T=100 sus_t0=20 sus_dur=60 sus_deg=0 sus_roll_deg=45 spin_t0=20 spin_dur=60 spin_dps=45 win_a=20 win_b=85 mag_silent_t0=10
+turn45_60s_mf10 | ev | T=100 sus_t0=20 sus_dur=60 sus_deg=0 sus_roll_deg=45 spin_t0=20 spin_dur=60 spin_dps=45 win_a=20 win_b=85 motor_field=1.0 motor_el=90
+turn60_40s | ev | T=80 alt=6 climb=1.5 sus_t0=20 sus_dur=40 sus_deg=0 sus_roll_deg=58 spin_t0=20 spin_dur=40 spin_dps=60 win_a=20 win_b=65
+# aggressive with vibration bursts: gate closed for the whole aggressive flight + accelerometer clipping check
+aggr_av25_300 | fly | T=300 man=2 acc_vib=2.5
+gentle_av25_gv10 | fly | T=120 man=1 acc_vib=2.5 gyr_vib=10

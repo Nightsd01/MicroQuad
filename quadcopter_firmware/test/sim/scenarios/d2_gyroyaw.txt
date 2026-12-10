@@ -1,0 +1,16 @@
+# yaw coasting on the gyro while the compass is strength-rejected for the whole flight; yaw error at take-off + 300 s ('end' window = last 2 s)
+# hover / gentle; motor field direction vertical (no direction change) or az60 el30; boot-to-arm wait 3, 30, 120 s
+mfv_hover_w3 | fly | T=305 motor_field=1.0 motor_el=90
+mfv_hover_w30 | fly | T=335 motor_field=1.0 motor_el=90 t_arm=30 t_to=35
+mfv_hover_w120 | fly | T=425 motor_field=1.0 motor_el=90 t_arm=120 t_to=125
+mfv_gentle_w30 | fly | T=335 man=1 motor_field=1.0 motor_el=90 t_arm=30 t_to=35
+mfv_aggr_w30 | fly | T=335 man=2 motor_field=1.0 motor_el=90 t_arm=30 t_to=35
+mfv_hover_w30_mn003 | fly | T=335 motor_field=1.0 motor_el=90 t_arm=30 t_to=35 mag_noise=0.003
+mfv_hover_w30_quiet | fly | T=335 motor_field=1.0 motor_el=90 t_arm=30 t_to=35 mag_noise=0.003 gyro_drift=0 gyro_bias=0.01 turb=0 wind=0 gyr_vib=0.2
+mfo_hover_w3 | fly | T=305 motor_field=1.0
+mfo_hover_w30 | fly | T=335 motor_field=1.0 t_arm=30 t_to=35
+mfo_hover_w120 | fly | T=425 motor_field=1.0 t_arm=120 t_to=125
+mfo_gentle_w30 | fly | T=335 man=1 motor_field=1.0 t_arm=30 t_to=35
+mfo17_hover_w30 | fly | T=335 motor_field=1.7 t_arm=30 t_to=35
+mfo_hover_w30_quiet | fly | T=335 motor_field=1.0 t_arm=30 t_to=35 mag_noise=0.003 gyro_drift=0 gyro_bias=0.01 turb=0 wind=0 gyr_vib=0.2
+# slow spool-up (2 s instead of 0.4 s is not modelled); idle field only: motors idle at 12 % thrust for 30 s before take-off

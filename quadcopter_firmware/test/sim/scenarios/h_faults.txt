@@ -1,0 +1,39 @@
+imu_ch0_k1 | ev | T=40 man=1 win_a=20 win_b=30 imu_fault_t0=20 imu_fault_dur=0.001 imu_fault_kind=1 imu_fault_ch=0
+imu_ch0_k2 | ev | T=40 man=1 win_a=20 win_b=30 imu_fault_t0=20 imu_fault_dur=0.001 imu_fault_kind=2 imu_fault_ch=0
+imu_ch2_k1 | ev | T=40 man=1 win_a=20 win_b=30 imu_fault_t0=20 imu_fault_dur=0.001 imu_fault_kind=1 imu_fault_ch=2
+imu_ch2_k2 | ev | T=40 man=1 win_a=20 win_b=30 imu_fault_t0=20 imu_fault_dur=0.001 imu_fault_kind=2 imu_fault_ch=2
+imu_ch3_k1 | ev | T=40 man=1 win_a=20 win_b=30 imu_fault_t0=20 imu_fault_dur=0.001 imu_fault_kind=1 imu_fault_ch=3
+imu_ch3_k2 | ev | T=40 man=1 win_a=20 win_b=30 imu_fault_t0=20 imu_fault_dur=0.001 imu_fault_kind=2 imu_fault_ch=3
+imu_ch5_k1 | ev | T=40 man=1 win_a=20 win_b=30 imu_fault_t0=20 imu_fault_dur=0.001 imu_fault_kind=1 imu_fault_ch=5
+imu_ch5_k2 | ev | T=40 man=1 win_a=20 win_b=30 imu_fault_t0=20 imu_fault_dur=0.001 imu_fault_kind=2 imu_fault_ch=5
+imu_gx_9000 | ev | T=40 man=1 win_a=20 win_b=30 imu_fault_t0=20 imu_fault_dur=0.001 imu_fault_kind=3 imu_fault_ch=0
+imu_gz_9000 | ev | T=40 man=1 win_a=20 win_b=30 imu_fault_t0=20 imu_fault_dur=0.001 imu_fault_kind=3 imu_fault_ch=2
+imu_az_900 | ev | T=40 man=1 win_a=20 win_b=30 imu_fault_t0=20 imu_fault_dur=0.001 imu_fault_kind=3 imu_fault_ch=5
+imu_ax_900 | ev | T=40 man=1 win_a=20 win_b=30 imu_fault_t0=20 imu_fault_dur=0.001 imu_fault_kind=3 imu_fault_ch=3
+imu_gx_3e38 | ev | T=40 man=1 win_a=20 win_b=30 imu_fault_t0=20 imu_fault_dur=0.001 imu_fault_kind=6 imu_fault_ch=0
+imu_az_3e38 | ev | T=40 man=1 win_a=20 win_b=30 imu_fault_t0=20 imu_fault_dur=0.001 imu_fault_kind=6 imu_fault_ch=5
+imu_gx_fs_10ms | ev | T=40 man=1 win_a=20 win_b=30 imu_fault_t0=20 imu_fault_dur=0.010 imu_fault_kind=5 imu_fault_ch=0
+imu_az_fs_10ms | ev | T=40 man=1 win_a=20 win_b=30 imu_fault_t0=20 imu_fault_dur=0.010 imu_fault_kind=5 imu_fault_ch=5
+imu_gx_nan_1s | ev | T=40 man=1 win_a=20 win_b=30 imu_fault_t0=20 imu_fault_dur=1.0 imu_fault_kind=1 imu_fault_ch=0
+imu_gx_nan_rep | ev | T=40 man=1 win_a=20 win_b=30 imu_fault_t0=20 imu_fault_dur=0.001 imu_fault_period=0.05 imu_fault_kind=1 imu_fault_ch=0
+imu_az_nan_1s | ev | T=40 man=1 win_a=20 win_b=30 imu_fault_t0=20 imu_fault_dur=1.0 imu_fault_kind=1 imu_fault_ch=5
+imu_frozen_300ms | ev | T=40 man=1 win_a=20 win_b=30 imu_fault_t0=20 imu_fault_dur=0.3 imu_fault_kind=4
+imu_frozen_2s | ev | T=40 man=1 win_a=20 win_b=30 imu_fault_t0=20 imu_fault_dur=2.0 imu_fault_kind=4
+mag_k1 | ev | T=40 man=1 win_a=20 win_b=30 mag_nan_t0=20 mag_nan_dur=0.005 mag_nan_kind=1
+mag_k2 | ev | T=40 man=1 win_a=20 win_b=30 mag_nan_t0=20 mag_nan_dur=0.005 mag_nan_kind=2
+mag_k3 | ev | T=40 man=1 win_a=20 win_b=30 mag_nan_t0=20 mag_nan_dur=0.005 mag_nan_kind=3
+mag_k4 | ev | T=40 man=1 win_a=20 win_b=30 mag_nan_t0=20 mag_nan_dur=0.005 mag_nan_kind=4
+mag_k5 | ev | T=40 man=1 win_a=20 win_b=30 mag_nan_t0=20 mag_nan_dur=0.005 mag_nan_kind=5
+mag_nan_5s | ev | T=40 man=1 win_a=20 win_b=30 mag_nan_t0=20 mag_nan_dur=5 mag_nan_kind=1
+mag_zero_5s | ev | T=40 man=1 win_a=20 win_b=30 mag_nan_t0=20 mag_nan_dur=5 mag_nan_kind=4
+mag_nan_boot | all | T=40 t_arm=1e9 yaw0_deg=120 mag_nan_t0=0.1 mag_nan_dur=0.005 mag_nan_kind=1
+mag_nan_boot2 | all | T=40 t_arm=1e9 yaw0_deg=120 mag_nan_t0=0.26 mag_nan_dur=0.02 mag_nan_kind=1
+gps_k1 | ev | T=40 man=1 win_a=20 win_b=30 gps=1 gps_nan_t0=20 gps_nan_dur=0.1 gps_nan_kind=1
+gps_k2 | ev | T=40 man=1 win_a=20 win_b=30 gps=1 gps_nan_t0=20 gps_nan_dur=0.1 gps_nan_kind=2
+gps_k3 | ev | T=40 man=1 win_a=20 win_b=30 gps=1 gps_nan_t0=20 gps_nan_dur=0.1 gps_nan_kind=3
+gps_k4 | ev | T=40 man=1 win_a=20 win_b=30 gps=1 gps_nan_t0=20 gps_nan_dur=0.1 gps_nan_kind=4
+rng_3p99 | ev | T=40 man=1 win_a=20 win_b=30 range_bad_t0=20 range_bad_dur=0.05 range_bad_kind=4
+rng_0p001_1s | ev | T=40 man=1 win_a=20 win_b=30 range_bad_t0=20 range_bad_dur=1.0 range_bad_kind=5
+baro_9e4_1 | ev | T=40 man=1 win_a=20 win_b=30 baro_nan_t0=20 baro_nan_dur=0.05 baro_nan_kind=3
+baro_9e4_hi | ev | T=40 alt=8 climb=1.5 win_a=20 win_b=30 baro_nan_t0=20 baro_nan_dur=0.3 baro_nan_kind=3
+dt_neg | ev | T=40 man=1 win_a=20 win_b=30 dt_override_neg=20000

@@ -108,9 +108,9 @@ The tests reference the original source files in `../main/Filters/` - **no dupli
 ### ExtendedKalmanFilter Tests (Organized by Test Suites)
 
 These are *functional* tests of the sensor fusion: a static (or climbing) vehicle at a
-known attitude is simulated, physically consistent sensor data is fed at realistic rates
-(IMU 1 kHz, mag 200 Hz, baro 100 Hz, rangefinder 20 Hz), and the filter state is checked
-against the simulated truth.
+known attitude is simulated, physically consistent sensor data is fed at the rates of the
+vehicle (IMU 1 kHz, compass 50 Hz, one barometer reading every 48 IMU cycles (about 21 Hz),
+rangefinder 20 Hz), and the filter state is checked against the simulated truth.
 
 **EKFAttitudeTests:**
 - ✅ Yaw converges to the magnetic heading when level
@@ -126,11 +126,52 @@ against the simulated truth.
 **EKFRobustnessTests:**
 - ✅ Magnetometer samples with distorted field magnitude are rejected
 - ✅ Accelerometer update is skipped during high acceleration (gravity-model gate)
-- ✅ predict() clamps a pathologically large dt (scheduler hiccup protection)
+- ✅ predict() integrates a long dt (scheduler stall) in sub-steps and caps it at 200 ms
 - ✅ Magnetometer update is skipped near gimbal lock (pitch ±90°, yaw unobservable)
 - ✅ Covariance stays symmetric, positive on the diagonal, and finite after a long run
 
-**Total ExtendedKalmanFilter Tests: 9 functional tests organized in 3 test suites**
+**EKFGPSTests / GPSLocalFrameTests:** GPS position/velocity fusion, ZUPT, innovation gate,
+dropout and re-acquisition, local-frame conversion.
+
+**Added 2026-12 (filter fault handling, gates and yaw alignment):**
+- **EKFProcessNoiseTests** - small process-noise settings still grow the covariance
+- **EKFPredictStallTests** - long-dt sub-stepping in steps of at most 20 ms: rotation only as
+  far as the gyro rate before the stall corroborates it, position, covariance, boundaries
+- **EKFInputValidationTests** - every mutator refuses NaN / Inf / absurd arguments untouched;
+  the IMU bounds sit just above the sensor ranges (2200 deg/s, 200 m/s^2)
+- **EKFHealthNetTests** - corrupted state/covariance is restored with attitude preserved;
+  escalation to a hard re-initialisation (which keeps the attitude, a 6 deg uncertainty and
+  its heading flag) and its hold-off
+- **EKFYawAlignmentTests** - first usable compass sample sets yaw for every boot heading;
+  exact covariance map
+- **EKFCompassGateTests** - strength gate: bounded rejection, baseline re-learned from the mean
+  of the last 50 rejected samples, yaw set directly only after a streak with the motors
+  stopped (default configuration); yaw-innovation gate (off by default): bounded rejection
+  and clipped forced fusion
+- **EKFCovarianceProjectionTests** - the covariance follows the quaternion normalisation;
+  five minutes without a compass keep it healthy
+- **EKFYawHoldTests** - yaw variance is held while the compass is rejected or silent (from
+  predict only after 0.1 s without a sample, so never at 50 Hz), without touching the state
+- **EKFReacquisitionTests** - the first sample fused after a compass silence gets the yaw
+  variance of the drift that may have built up; filter-time clocks
+- **EKFAltitudeGateTests** - rangefinder and barometer jump gates: only a jump is withheld,
+  never an innovation that grows; a lasting step is taken up without a velocity kick (by the
+  barometer bias while the rangefinder holds the altitude, which only an accepted rangefinder
+  update makes it do); exact re-anchor covariance maps; the first sample after a dropout of
+  more than 0.5 s is taken up at once; a gate value that is zero, negative or not a finite
+  number switches the gate off
+- **EKFDiagnosticsTests** - counters, covariance sanity through every event
+- **EKFRealRatesTests** - whole flights with sensor noise and gyro errors: boot alignment,
+  take-off, hover, manoeuvre, compass outage and return, rangefinder step, accelerometer
+  error with and without rangefinder, barometer step
+
+**Total ExtendedKalmanFilter Tests: 119 tests organized in 17 test suites**
+
+## Whole-flight simulators
+
+`test/sim/` holds two simulators that run the real filter and controller through whole simulated flights
+(327 filter scenarios, 68 landing scenarios) and compare the results with stored references, plus mutation
+checks of the unit tests. See [sim/README.md](sim/README.md).
 
 ## Google Test Assertions
 

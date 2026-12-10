@@ -1,0 +1,32 @@
+# claim (f): kinematic roll at 150 deg/s (2.0..2.4 s), one stall of 30/60/100/200 ms in the middle of the rotation; no accel/gyro noise beyond defaults at rest
+st_mid_30 | ev | scen=kin kind=1 T=6 rot_t0=2 rot_dur=0.4 rot_dps=150 stall_t0=2.15 stall_ms=30 win_a=2.1 win_b=2.45 stance_roll_deg=0
+st_mid_60 | ev | scen=kin kind=1 T=6 rot_t0=2 rot_dur=0.4 rot_dps=150 stall_t0=2.15 stall_ms=60 win_a=2.1 win_b=2.45 stance_roll_deg=0
+st_mid_100 | ev | scen=kin kind=1 T=6 rot_t0=2 rot_dur=0.4 rot_dps=150 stall_t0=2.15 stall_ms=100 win_a=2.1 win_b=2.45 stance_roll_deg=0
+st_mid_200 | ev | scen=kin kind=1 T=6 rot_t0=2 rot_dur=0.4 rot_dps=150 stall_t0=2.1 stall_ms=200 win_a=2.1 win_b=2.45 stance_roll_deg=0
+st_mid_400 | ev | scen=kin kind=1 T=6 rot_t0=2 rot_dur=0.6 rot_dps=150 stall_t0=2.1 stall_ms=400 win_a=2.1 win_b=2.65 stance_roll_deg=0
+# stall that spans the START of the rotation (rate 0 -> 150 deg/s inside the stall)
+st_on_100 | ev | scen=kin kind=1 T=6 rot_t0=2 rot_dur=0.4 rot_dps=150 stall_t0=1.95 stall_ms=100 win_a=1.9 win_b=2.3 stance_roll_deg=0
+st_on_200 | ev | scen=kin kind=1 T=6 rot_t0=2 rot_dur=0.4 rot_dps=150 stall_t0=1.9 stall_ms=200 win_a=1.9 win_b=2.3 stance_roll_deg=0
+st_on_200b | ev | scen=kin kind=1 T=6 rot_t0=2 rot_dur=0.4 rot_dps=150 stall_t0=1.81 stall_ms=200 win_a=1.8 win_b=2.3 stance_roll_deg=0
+st_on_60_400dps | ev | scen=kin kind=1 T=6 rot_t0=2 rot_dur=0.2 rot_dps=400 stall_t0=1.95 stall_ms=60 win_a=1.9 win_b=2.15 stance_roll_deg=0
+# stall that spans the END of the rotation
+st_off_100 | ev | scen=kin kind=1 T=6 rot_t0=2 rot_dur=0.4 rot_dps=150 stall_t0=2.35 stall_ms=100 win_a=2.3 win_b=2.6 stance_roll_deg=0
+# flight: 30 deg roll step commanded at 20 s (truth attitude loop wn=20 rad/s); one stall at different phases
+fl_step_nostall | ev | T=30 sus_t0=20 sus_dur=5 sus_deg=0 sus_roll_deg=30 win_a=19.9 win_b=21
+fl_step_100_a | ev | T=30 sus_t0=20 sus_dur=5 sus_deg=0 sus_roll_deg=30 win_a=19.9 win_b=21 stall_t0=19.95 stall_ms=100
+fl_step_100_b | ev | T=30 sus_t0=20 sus_dur=5 sus_deg=0 sus_roll_deg=30 win_a=19.9 win_b=21 stall_t0=20.05 stall_ms=100
+fl_step_100_c | ev | T=30 sus_t0=20 sus_dur=5 sus_deg=0 sus_roll_deg=30 win_a=19.9 win_b=21 stall_t0=20.15 stall_ms=100
+fl_step_200_a | ev | T=30 sus_t0=20 sus_dur=5 sus_deg=0 sus_roll_deg=30 win_a=19.9 win_b=21 stall_t0=19.95 stall_ms=200
+fl_step_200_b | ev | T=30 sus_t0=20 sus_dur=5 sus_deg=0 sus_roll_deg=30 win_a=19.9 win_b=21 stall_t0=20.1 stall_ms=200
+# hover / manoeuvring with repeated stalls: 50 ms every 1 s; 100 ms every 2 s; 200 ms every 5 s; random 15-45 ms at 2 per s
+fl_rep50_gentle | fly | T=120 man=1 stall_t0=10 stall_ms=50 stall_period=1 stall_n=1000
+fl_rep100_aggr | fly | T=120 man=2 stall_t0=10 stall_ms=100 stall_period=2 stall_n=1000
+fl_rep200_aggr | fly | T=120 man=2 stall_t0=10 stall_ms=200 stall_period=5 stall_n=1000
+fl_rep200_hover_gv15 | fly | T=120 gyr_vib=15 stall_t0=10 stall_ms=200 stall_period=5 stall_n=1000
+fl_rand_aggr | fly | T=120 man=2 stall_rand_p=0.002 stall_rand_ms=30
+fl_rep500_gentle | fly | T=120 man=1 stall_t0=10 stall_ms=500 stall_period=10 stall_n=1000
+# slow loop (IMU samples dropped): 2, 4, 6 ms per iteration; large dt jitter
+fl_loop2_aggr | fly | T=120 man=2 loop_ms=2
+fl_loop6_aggr | fly | T=120 man=2 loop_ms=6
+fl_loop6_gentle | fly | T=120 man=1 loop_ms=6
+fl_jit500_aggr | fly | T=120 man=2 dt_jitter_us=500

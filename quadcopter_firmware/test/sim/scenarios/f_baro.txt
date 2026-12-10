@@ -1,0 +1,38 @@
+# --- barometer-only altitude (hover at 8 m, above the 4 m rangefinder limit); event at 30 s; window 30..45 s
+b_base_hi | ev | T=60 alt=8 climb=1.5 win_a=30 win_b=45
+# single corrupted read (+2, +5, +20 m), burst of 5 reads (+5 m), burst of 20 (+5 m)
+b_spk2 | ev | T=60 alt=8 climb=1.5 win_a=30 win_b=45 baro_spike_t0=30 baro_spike_n=1 baro_spike_m=2
+b_spk5 | ev | T=60 alt=8 climb=1.5 win_a=30 win_b=45 baro_spike_t0=30 baro_spike_n=1 baro_spike_m=5
+b_spk20 | ev | T=60 alt=8 climb=1.5 win_a=30 win_b=45 baro_spike_t0=30 baro_spike_n=1 baro_spike_m=20
+b_burst5 | ev | T=60 alt=8 climb=1.5 win_a=30 win_b=45 baro_spike_t0=30 baro_spike_n=5 baro_spike_m=5
+b_burst20 | ev | T=60 alt=8 climb=1.5 win_a=30 win_b=45 baro_spike_t0=30 baro_spike_n=20 baro_spike_m=5
+# random corrupted reads: 2 % of reads off by +-3 m
+b_rand2pct | ev | T=60 alt=8 climb=1.5 win_a=30 win_b=60 baro_spike_p=0.02 baro_spike_m=3
+# physical pressure steps (m of altitude): 0.5, 2, 3, 5 m permanent; 2 m and 5 m for 1 s; 5 m for 3 s
+b_step05 | ev | T=60 alt=8 climb=1.5 win_a=30 win_b=45 baro_step_t0=30 baro_step_m=0.5
+b_step2 | ev | T=60 alt=8 climb=1.5 win_a=30 win_b=45 baro_step_t0=30 baro_step_m=2
+b_step3 | ev | T=60 alt=8 climb=1.5 win_a=30 win_b=45 baro_step_t0=30 baro_step_m=3
+b_step5 | ev | T=60 alt=8 climb=1.5 win_a=30 win_b=45 baro_step_t0=30 baro_step_m=5
+b_step2_1s | ev | T=60 alt=8 climb=1.5 win_a=30 win_b=45 baro_step_t0=30 baro_step_m=2 baro_step_dur=1
+b_step5_1s | ev | T=60 alt=8 climb=1.5 win_a=30 win_b=45 baro_step_t0=30 baro_step_m=5 baro_step_dur=1
+b_step5_3s | ev | T=60 alt=8 climb=1.5 win_a=30 win_b=45 baro_step_t0=30 baro_step_m=5 baro_step_dur=3
+# readings stop for 2 s / 5 s / 15 s
+b_stop2 | ev | T=60 alt=8 climb=1.5 win_a=30 win_b=45 baro_stop_t0=30 baro_stop_dur=2
+b_stop5 | ev | T=60 alt=8 climb=1.5 win_a=30 win_b=45 baro_stop_t0=30 baro_stop_dur=5
+b_stop15 | ev | T=60 alt=8 climb=1.5 win_a=30 win_b=50 baro_stop_t0=30 baro_stop_dur=15
+# stuck barometer (same value repeated) for 5 s while climbing 8 -> 12 m
+b_stuck_climb | ev | T=60 alt=8 climb=1.5 win_a=30 win_b=45 baro_stuck_t0=30 baro_stuck_dur=5 t_alt2=31 alt2=12
+# accelerometer z bias from vibration rectification (0.3, 0.6, 1.0 m/s^2 at hover thrust), baro-only altitude, gentle manoeuvres
+b_vre03 | fly | T=120 man=1 alt=8 climb=1.5 acc_vre=0.3
+b_vre06 | fly | T=120 man=1 alt=8 climb=1.5 acc_vre=0.6
+b_vre10 | fly | T=120 man=1 alt=8 climb=1.5 acc_vre=1.0
+b_vre10_aggr | fly | T=120 man=2 alt=8 climb=1.5 acc_vre=1.0
+# fast climb and descent on baro only (8 -> 20 m at 3 m/s, back at 3 m/s)
+b_fastclimb | ev | T=60 alt=8 climb=1.5 win_a=28 win_b=50 t_alt2=30 alt2=20 climb2=3 t_alt3=38 alt3=8 climb3=3
+# noisy barometer 0.3 m, slow sensor (worst-case conversion time 43.85 ms after / 113 ms before)
+b_noise03 | fly | T=120 man=1 alt=8 climb=1.5 baro_noise=0.3
+b_slowconv | fly | T=120 man=1 alt=8 climb=1.5 baro_tc_after=43.85 baro_tc_before=113
+# --- same pressure steps with the rangefinder valid (hover at 1.5 m)
+b_step2_lo | ev | T=60 win_a=30 win_b=45 baro_step_t0=30 baro_step_m=2
+b_step5_lo | ev | T=60 win_a=30 win_b=45 baro_step_t0=30 baro_step_m=5
+b_burst20_lo | ev | T=60 win_a=30 win_b=45 baro_spike_t0=30 baro_spike_n=20 baro_spike_m=5

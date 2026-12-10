@@ -1,0 +1,11 @@
+poke1 | ev | T=40 man=2 win_a=20 win_b=30 poke_t0=20 poke_n=1
+poke2 | ev | T=40 man=2 win_a=20 win_b=30 poke_t0=20 poke_n=2
+poke3 | ev | T=40 man=2 win_a=20 win_b=30 poke_t0=20 poke_n=3
+poke3_gap1s | ev | T=40 man=2 win_a=20 win_b=30 poke_t0=20 poke_n=3 poke_gap=1.0
+poke3_gap3s | ev | T=40 man=2 win_a=20 win_b=30 poke_t0=20 poke_n=3 poke_gap=3.0
+poke5_P | ev | T=40 man=2 win_a=20 win_b=30 poke_t0=20 poke_n=5 poke_kind=2
+poke3_mf | ev | T=40 man=2 win_a=20 win_b=30 poke_t0=20 poke_n=3 motor_field=0.3
+poke3_mf_hi | ev | T=40 man=2 alt=8 climb=1.5 win_a=20 win_b=30 poke_t0=20 poke_n=3 motor_field=0.3
+poke3_gentle_vib | ev | T=40 man=1 win_a=20 win_b=30 poke_t0=20 poke_n=3 acc_vib=1.5
+poke3_hover_avgate | ev | T=40 win_a=20 win_b=30 poke_t0=20 poke_n=3 acc_vib=3.0
+poke3_mf10 | ev | T=40 man=2 win_a=20 win_b=30 poke_t0=20 poke_n=3 motor_field=1.0

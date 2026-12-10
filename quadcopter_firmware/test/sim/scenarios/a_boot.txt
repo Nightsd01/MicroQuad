@@ -1,0 +1,24 @@
+# claim (a): boot at rest (never armed), 5.8 deg stance, headings swept; 40 s
+boot_y000 | all | T=40 t_arm=1e9 yaw0_deg=0
+boot_y030 | all | T=40 t_arm=1e9 yaw0_deg=30
+boot_y090 | all | T=40 t_arm=1e9 yaw0_deg=90
+boot_y135 | all | T=40 t_arm=1e9 yaw0_deg=135
+boot_y180 | all | T=40 t_arm=1e9 yaw0_deg=179
+boot_ym90 | all | T=40 t_arm=1e9 yaw0_deg=-90
+boot_ym150 | all | T=40 t_arm=1e9 yaw0_deg=-150
+# level stance and steeper stance
+boot_y135_lvl | all | T=40 t_arm=1e9 yaw0_deg=135 stance_roll_deg=0
+boot_y135_t15 | all | T=40 t_arm=1e9 yaw0_deg=135 stance_roll_deg=10 stance_pitch_deg=-10
+boot_y135_t30 | all | T=40 t_arm=1e9 yaw0_deg=135 stance_roll_deg=25 stance_pitch_deg=15
+# compass arrives late (2 s, 10 s)
+boot_y135_late2 | all | T=40 t_arm=1e9 yaw0_deg=135 mag_on_t=2
+boot_y135_late10 | all | T=40 t_arm=1e9 yaw0_deg=135 mag_on_t=10
+# noisy compass, large gyro bias
+boot_y135_mn03 | all | T=40 t_arm=1e9 yaw0_deg=135 mag_noise=0.03
+boot_y135_gb1 | all | T=40 t_arm=1e9 yaw0_deg=135 gyro_bias=0.5
+# first usable sample (the 51st) is an outlier rotated 90 deg; 3 outliers; outlier during baseline learning
+boot_y135_out51 | all | T=40 t_arm=1e9 yaw0_deg=135 mag_outlier_first_n=51 mag_outlier_first_k=1
+boot_y135_out51x3 | all | T=40 t_arm=1e9 yaw0_deg=135 mag_outlier_first_n=51 mag_outlier_first_k=3
+boot_y135_out51_180 | all | T=40 t_arm=1e9 yaw0_deg=135 mag_outlier_first_n=51 mag_outlier_first_k=1 mag_outlier_rot_deg=180
+boot_y0_out51_180 | all | T=40 t_arm=1e9 yaw0_deg=0 mag_outlier_first_n=51 mag_outlier_first_k=1 mag_outlier_rot_deg=180
+boot_y135_out10s | all | T=40 t_arm=1e9 yaw0_deg=135 mag_outlier_first_n=20 mag_outlier_first_k=10 mag_outlier_scale=2.5

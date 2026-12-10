@@ -1,0 +1,14 @@
+turn15_30s | ev | T=60 sus_t0=20 sus_dur=30 sus_deg=0 sus_roll_deg=15 spin_t0=20 spin_dur=30 spin_dps=45 win_a=20 win_b=52
+turn20_30s | ev | T=60 sus_t0=20 sus_dur=30 sus_deg=0 sus_roll_deg=20 spin_t0=20 spin_dur=30 spin_dps=45 win_a=20 win_b=52
+turn30_30s | ev | T=60 sus_t0=20 sus_dur=30 sus_deg=0 sus_roll_deg=30 spin_t0=20 spin_dur=30 spin_dps=45 win_a=20 win_b=52
+turn45_30s | ev | T=60 sus_t0=20 sus_dur=30 sus_deg=0 sus_roll_deg=45 spin_t0=20 spin_dur=30 spin_dps=45 win_a=20 win_b=52
+turn30_30s_hi | ev | T=60 alt=8 climb=1.5 sus_t0=20 sus_dur=30 sus_deg=0 sus_roll_deg=30 spin_t0=20 spin_dur=30 spin_dps=45 win_a=20 win_b=52
+turn45_30s_hi | ev | T=60 alt=8 climb=1.5 sus_t0=20 sus_dur=30 sus_deg=0 sus_roll_deg=45 spin_t0=20 spin_dur=30 spin_dps=45 win_a=20 win_b=52
+turn30_30s_slowyaw | ev | T=60 sus_t0=20 sus_dur=30 sus_deg=0 sus_roll_deg=30 spin_t0=20 spin_dur=30 spin_dps=20 win_a=20 win_b=52
+turn45_10s | ev | T=40 sus_t0=20 sus_dur=10 sus_deg=0 sus_roll_deg=45 spin_t0=20 spin_dur=10 spin_dps=45 win_a=20 win_b=32
+fwd30_10s | ev | T=40 sus_t0=20 sus_dur=10 sus_deg=30 win_a=20 win_b=32
+fwd45_10s | ev | T=40 sus_t0=20 sus_dur=10 sus_deg=45 win_a=20 win_b=32
+fwd30_rev | ev | T=40 sus_t0=20 sus_dur=4 sus_deg=30 man=0 win_a=20 win_b=32
+aggr_amp45 | fly | T=120 man=2 man_amp_deg=45
+aggr_amp55 | fly | T=120 man=2 man_amp_deg=55
+aggr_amp55_hi | fly | T=120 man=2 man_amp_deg=55 alt=8 climb=1.5

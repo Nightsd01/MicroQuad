@@ -1,0 +1,20 @@
+turn45_lo_gatesoff | ev | T=60 sus_t0=20 sus_dur=30 sus_deg=0 sus_roll_deg=45 spin_t0=20 spin_dur=30 spin_dps=45 win_a=20 win_b=52 cfg_baro_gate=0 cfg_range_gate=0
+turn45_hi_gatesoff | ev | T=60 alt=8 climb=1.5 sus_t0=20 sus_dur=30 sus_deg=0 sus_roll_deg=45 spin_t0=20 spin_dur=30 spin_dps=45 win_a=20 win_b=52 cfg_baro_gate=0 cfg_range_gate=0
+gps_gentle | fly | T=180 man=1 gps=1
+gps_aggr | fly | T=180 man=2 gps=1
+gps_fwd | fly | T=120 gps=1 sus_t0=20 sus_dur=20 sus_deg=15
+gps_gentle_mf10v | fly | T=180 man=1 gps=1 motor_field=1.0 motor_el=90
+gps_gentle_out20 | fly | T=180 man=1 gps=1 gps_out_t0=60 gps_out_dur=20
+gps_gentle_jump | fly | T=180 man=1 gps=1 gps_jump_t0=60 gps_jump_dur=10 gps_jump_m=15
+gps_aggr_stall | fly | T=180 man=2 gps=1 stall_t0=10 stall_ms=100 stall_period=2 stall_n=1000
+to_propwash_m1 | ev | T=20 win_a=4 win_b=9 baro_propwash=-1.0
+to_ge_p1_rmin | ev | T=20 win_a=4 win_b=9 baro_ge=1.0 range_min=0.10
+to_ge_m15_rmin | ev | T=20 win_a=4 win_b=9 baro_ge=-1.5 range_min=0.10
+to_pw_m2_rmin15 | ev | T=20 win_a=4 win_b=9 baro_propwash=-2.0 range_min=0.15
+land_ge_p1 | post | T=45 t_land=30 win_a=20 win_b=30 baro_ge=1.0
+land_ge_m15_rmin | post | T=45 t_land=30 win_a=20 win_b=30 baro_ge=-1.5 range_min=0.10
+land_fast_hi_bd | post | T=60 alt=8 climb=1.5 t_land=30 descent=1.5 win_a=20 win_b=30 baro_drift_lin=0.06 baro_drift_t0=8
+carry_rot120 | all | scen=kin kind=2 T=40 carry_t0=8 carry_t1=20 carry_yaw_deg=120
+carry_metal | all | scen=kin kind=2 T=40 carry_t0=8 carry_t1=20 carry_yaw_deg=120 mag_dist_t0=18 mag_dist_dur=1e9 mag_dist_ramp=2 mag_add_x=-1.2 mag_add_y=1.0
+carry_metal_rearm | all | scen=kin kind=2 T=40 carry_t0=8 carry_t1=20 carry_yaw_deg=120 mag_dist_t0=18 mag_dist_dur=1e9 mag_dist_ramp=2 mag_add_x=-1.2 mag_add_y=1.0 t_arm=21
+carry_dir_only | all | scen=kin kind=2 T=40 carry_t0=8 carry_t1=20 carry_yaw_deg=120 mag_dist_t0=18 mag_dist_dur=1e9 mag_dist_ramp=2 mag_dist_rot_deg=50

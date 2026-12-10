@@ -1,0 +1,41 @@
+# --- uncompensated motor field (body-fixed, proportional to thrust^1.5), units of |B_earth| at hover thrust; direction az60 el30 unless stated
+mf02_gentle | fly | T=180 man=1 motor_field=0.2
+mf045_gentle | fly | T=180 man=1 motor_field=0.45
+mf045_aggr | fly | T=180 man=2 motor_field=0.45
+mf06_aggr | fly | T=180 man=2 motor_field=0.6
+mf10_gentle | fly | T=180 man=1 motor_field=1.0
+mf17_gentle | fly | T=180 man=1 motor_field=1.7
+mf17_aggr | fly | T=180 man=2 motor_field=1.7
+mf17_gentle_300 | fly | T=305 man=1 motor_field=1.7
+mf17_gentle_900 | fly | T=905 man=1 motor_field=1.7
+mf17_gentle_900_drift1 | fly | T=905 man=1 motor_field=1.7 gyro_drift=0.1
+mf17_gentle_900_nodrift | fly | T=905 man=1 motor_field=1.7 gyro_drift=0 gyro_bias=0.02
+mf17_gentle_900_scale | fly | T=905 man=2 motor_field=1.7 gyro_scale_err=0.005
+mf17_gentle_900_late | fly | T=930 man=1 motor_field=1.7 t_arm=30 t_to=33
+# motor field purely horizontal / purely vertical
+mf10_h_gentle | fly | T=180 man=1 motor_field=1.0 motor_el=0 motor_az=120
+mf10_v_gentle | fly | T=180 man=1 motor_field=1.0 motor_el=90
+mfm05_v_gentle | fly | T=180 man=1 motor_field=-0.6 motor_el=90
+# --- external disturbances in flight (world frame), start at 30 s
+dir30_5s | ev | T=120 man=1 mag_dist_t0=30 mag_dist_dur=5 mag_dist_rot_deg=30 win_a=30 win_b=60
+dir90_5s | ev | T=120 man=1 mag_dist_t0=30 mag_dist_dur=5 mag_dist_rot_deg=90 win_a=30 win_b=60
+dir90_60s | ev | T=120 man=1 mag_dist_t0=30 mag_dist_dur=60 mag_dist_rot_deg=90 win_a=30 win_b=110
+dir180_2s | ev | T=120 man=1 mag_dist_t0=30 mag_dist_dur=2 mag_dist_rot_deg=180 win_a=30 win_b=60
+dir60_rep | ev | T=120 man=1 mag_dist_t0=30 mag_dist_dur=1 mag_dist_period=4 mag_dist_rot_deg=60 win_a=30 win_b=120
+str05_30s | ev | T=120 man=1 mag_dist_t0=30 mag_dist_dur=30 mag_dist_scale=0.5 win_a=30 win_b=80
+str20_30s | ev | T=120 man=1 mag_dist_t0=30 mag_dist_dur=30 mag_dist_scale=2.0 win_a=30 win_b=80
+both_30s | ev | T=120 man=1 mag_dist_t0=30 mag_dist_dur=30 mag_dist_scale=2.0 mag_dist_rot_deg=60 win_a=30 win_b=80
+both_ramp20 | ev | T=120 man=1 mag_dist_t0=30 mag_dist_dur=60 mag_dist_ramp=20 mag_dist_scale=2.0 mag_dist_rot_deg=60 win_a=30 win_b=110
+both_ramp5 | ev | T=120 man=1 mag_dist_t0=30 mag_dist_dur=60 mag_dist_ramp=5 mag_dist_scale=2.0 mag_dist_rot_deg=60 win_a=30 win_b=110
+both_rep | ev | T=120 man=1 mag_dist_t0=30 mag_dist_dur=2 mag_dist_period=6 mag_dist_scale=2.0 mag_dist_rot_deg=60 win_a=30 win_b=120
+# --- compass silent in flight
+silent_60 | ev | T=120 man=1 mag_silent_t0=30 mag_silent_dur=60 win_a=30 win_b=120
+silent_300 | ev | T=340 man=1 mag_silent_t0=30 mag_silent_dur=300 win_a=30 win_b=340
+silent_300_aggr | ev | T=340 man=2 mag_silent_t0=30 mag_silent_dur=300 win_a=30 win_b=340
+silent_300_hover | ev | T=340 mag_silent_t0=30 mag_silent_dur=300 win_a=30 win_b=340
+silent_boot_fly | fly | T=180 man=1 mag_silent_t0=0
+stuck_60_aggr | ev | T=120 man=2 mag_stuck_t0=30 mag_stuck_dur=60 win_a=30 win_b=120
+# --- boot next to a disturbance that vanishes after take-off (ramps out between 6 and 8 s)
+bootdist_strong | fly | T=120 man=1 mag_dist_t0=0 mag_dist_dur=8 mag_dist_ramp=2 mag_add_x=-1.2 mag_add_y=1.0
+bootdist_weak | fly | T=120 man=1 mag_dist_t0=0 mag_dist_dur=8 mag_dist_ramp=2 mag_add_x=-0.3 mag_add_y=0.3
+bootdist_strong_late | fly | T=150 man=1 t_arm=30 t_to=33 mag_dist_t0=0 mag_dist_dur=36 mag_dist_ramp=2 mag_add_x=-1.2 mag_add_y=1.0

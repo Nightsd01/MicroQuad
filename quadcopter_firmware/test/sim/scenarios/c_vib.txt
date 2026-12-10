@@ -1,0 +1,16 @@
+# accelerometer vibration gate closed in flight (white vibration noise, sigma per axis at hover thrust); 40 seeds
+hover_av18 | fly | T=180 acc_vib=1.8
+hover_av20 | fly | T=180 acc_vib=2.0
+hover_av25 | fly | T=180 acc_vib=2.5
+hover_av30 | fly | T=180 acc_vib=3.0
+hover_av50 | fly | T=180 acc_vib=5.0
+gentle_av18 | fly | T=180 man=1 acc_vib=1.8
+gentle_av20 | fly | T=180 man=1 acc_vib=2.0
+gentle_av30 | fly | T=180 man=1 acc_vib=3.0
+aggr_av30 | fly | T=180 man=2 acc_vib=3.0
+# same with the compass silent (no samples at all in flight) -> isolates the role of compass fusion
+hover_av30_nomag | fly | T=180 acc_vib=3.0 mag_silent_t0=6
+gentle_av30_nomag | fly | T=180 man=1 acc_vib=3.0 mag_silent_t0=6
+# sine vibration instead of white noise (233 Hz), amplitude per axis
+hover_sine4 | fly | T=180 acc_vib=0.5 acc_vib_sine=4
+hover_sine6 | fly | T=180 acc_vib=0.5 acc_vib_sine=6

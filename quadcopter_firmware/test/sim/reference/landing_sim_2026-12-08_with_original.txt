@@ -1,0 +1,256 @@
+
+===== section A =====
+8 m, surface out of range, ONE false sample 0.20 m, stick 110   [T=45 alt=8 t_desc=25 stick_desc=110 bad_t0=25 bad_dur=0.05 bad_val=0.2]
+    original  LANDED 0/16; >0.3 m up: 0; max height 9.02 m
+    previous  LANDED 16/16 in 3.25..3.25 s; >0.3 m up: 16 (up to 7.81 m); max height 7.90 m
+    new       LANDED 0/16; >0.3 m up: 0; max height 7.90 m
+5 m, surface out of range, 1 false sample(s), stick 110   [T=45 alt=5 t_desc=25 stick_desc=110 bad_t0=25 bad_dur=0.05 bad_val=0.2]
+    original  LANDED 0/16; >0.3 m up: 0; max height 5.57 m
+    previous  LANDED 16/16 in 3.25..3.25 s; >0.3 m up: 16 (up to 4.85 m); max height 4.99 m
+    new       LANDED 0/16; >0.3 m up: 0; max height 4.99 m
+5 m, surface out of range, 2 false sample(s), stick 110   [T=45 alt=5 t_desc=25 stick_desc=110 bad_t0=25 bad_dur=0.1 bad_val=0.2]
+    original  LANDED 0/16; >0.3 m up: 0; max height 5.67 m
+    previous  LANDED 16/16 in 3.25..3.25 s; >0.3 m up: 16 (up to 4.87 m); max height 4.98 m
+    new       LANDED 0/16; >0.3 m up: 0; max height 4.98 m
+5 m, surface out of range, 3 false sample(s), stick 110   [T=45 alt=5 t_desc=25 stick_desc=110 bad_t0=25 bad_dur=0.15 bad_val=0.2]
+    original  LANDED 0/16; >0.3 m up: 0; max height 5.73 m
+    previous  LANDED 16/16 in 3.25..3.25 s; >0.3 m up: 16 (up to 4.92 m); max height 4.99 m
+    new       LANDED 0/16; >0.3 m up: 0; max height 4.99 m
+8 m, ONE false sample, stick 105   [T=45 alt=8 t_desc=25 stick_desc=105 bad_t0=25 bad_dur=0.05 bad_val=0.2]
+    original  LANDED 2/16 in 17.32..19.82 s; >0.3 m up: 2 (up to 5.89 m); max height 8.96 m
+    previous  LANDED 16/16 in 3.25..4.05 s; >0.3 m up: 16 (up to 7.60 m); max height 7.89 m
+    new       LANDED 0/16; >0.3 m up: 0; max height 7.89 m
+1.3 m, rangefinder invalid from 24 s, one false sample at 25 s, stick 110   [T=45 t_desc=25 stick_desc=110 drop_t0=24 drop_dur=30 bad_t0=25 bad_dur=0.05 bad_val=0.2]
+    original  LANDED 0/16; >0.3 m up: 0; max height 1.81 m
+    previous  LANDED 16/16 in 3.25..3.25 s; >0.3 m up: 16 (up to 1.28 m); max height 1.36 m
+    new       LANDED 0/16; >0.3 m up: 0; max height 1.36 m
+3 m, rangefinder invalid, one sample 0.25 m, stick 105   [T=45 alt=3 t_desc=25 stick_desc=105 drop_t0=24 drop_dur=30 bad_t0=25 bad_dur=0.05 bad_val=0.25]
+    original  LANDED 2/16 in 19.60..19.80 s; >0.3 m up: 2 (up to 0.93 m); max height 3.89 m
+    previous  LANDED 16/16 in 3.25..4.05 s; >0.3 m up: 16 (up to 2.57 m); max height 2.85 m
+    new       LANDED 0/16; >0.3 m up: 0; max height 2.85 m
+8 m, descending 0.7 m/s, false sample at 27 s, stick eased to 110 at 28 s   [T=45 alt=8 t_desc=25 stick_desc=60 t_ease=28 stick_ease=110 bad_t0=27 bad_dur=0.05 bad_val=0.2]
+    original  LANDED 0/16; >0.3 m up: 0; max height 7.92 m
+    previous  LANDED 16/16 in 5.25..5.25 s; >0.3 m up: 16 (up to 5.71 m); max height 7.88 m
+    new       LANDED 0/16; >0.3 m up: 0; max height 7.88 m
+8 m, ONE false sample at 25 s, stick centred until 35 s, then 110   [T=50 alt=8 t_desc=35 stick_desc=110 bad_t0=25 bad_dur=0.05 bad_val=0.2]
+    original  LANDED 0/16; >0.3 m up: 0; max height 13.68 m
+    previous  LANDED 0/16; >0.3 m up: 0; max height 15.51 m
+    new       LANDED 0/16; >0.3 m up: 0; max height 15.51 m
+
+===== section A2 =====
+1.3 m, false 0.20 m for 0.15 s, then NO rangefinder, stick 110   [T=45 t_desc=25 stick_desc=110 drop_t0=25 drop_dur=30 bad_t0=25 bad_dur=0.15 bad_val=0.2]
+    original  LANDED 0/16; >0.3 m up: 0; max height 2.46 m
+    previous  LANDED 16/16 in 3.35..3.35 s; >0.3 m up: 16 (up to 1.27 m); max height 1.32 m
+    new       LANDED 0/16; >0.3 m up: 0; max height 1.32 m
+1.3 m, false 0.20 m for 0.60 s, then NO rangefinder, stick 110   [T=45 t_desc=25 stick_desc=110 drop_t0=25 drop_dur=30 bad_t0=25 bad_dur=0.6 bad_val=0.2]
+    original  LANDED 0/16; >0.3 m up: 0; max height 3.24 m
+    previous  LANDED 16/16 in 3.35..3.35 s; >0.3 m up: 16 (up to 1.26 m); max height 1.32 m
+    new       LANDED 0/16; >0.3 m up: 0; max height 1.32 m
+1.3 m, false 0.20 m for 1.00 s, then NO rangefinder, stick 110   [T=45 t_desc=25 stick_desc=110 drop_t0=25 drop_dur=30 bad_t0=25 bad_dur=1 bad_val=0.2]
+    original  LANDED 0/16; >0.3 m up: 0; max height 3.75 m
+    previous  LANDED 16/16 in 3.35..3.35 s; >0.3 m up: 16 (up to 1.23 m); max height 1.32 m
+    new       LANDED 0/16; >0.3 m up: 0; max height 1.32 m
+1.3 m, false 0.20 m for 2.00 s, then NO rangefinder, stick 110   [T=45 t_desc=25 stick_desc=110 drop_t0=25 drop_dur=30 bad_t0=25 bad_dur=2 bad_val=0.2]
+    original  LANDED 16/16 in 1.23..1.40 s; >0.3 m up: 16 (up to 3.37 m); max height 3.56 m
+    previous  LANDED 16/16 in 3.35..3.35 s; >0.3 m up: 16 (up to 1.20 m); max height 1.32 m
+    new       LANDED 0/16; >0.3 m up: 0; max height 1.32 m
+1.3 m, false 0.20 m for 2.40 s, then NO rangefinder, stick 110   [T=45 t_desc=25 stick_desc=110 drop_t0=25 drop_dur=30 bad_t0=25 bad_dur=2.4 bad_val=0.2]
+    original  LANDED 16/16 in 1.23..1.40 s; >0.3 m up: 16 (up to 3.37 m); max height 3.56 m
+    previous  LANDED 16/16 in 3.35..3.35 s; >0.3 m up: 16 (up to 1.16 m); max height 1.32 m
+    new       LANDED 0/16; >0.3 m up: 0; max height 1.32 m
+1.3 m, false 0.20 m for 2.70 s, then NO rangefinder, stick 110   [T=45 t_desc=25 stick_desc=110 drop_t0=25 drop_dur=30 bad_t0=25 bad_dur=2.7 bad_val=0.2]
+    original  LANDED 16/16 in 1.23..1.40 s; >0.3 m up: 16 (up to 3.37 m); max height 3.56 m
+    previous  LANDED 16/16 in 3.35..3.35 s; >0.3 m up: 16 (up to 1.13 m); max height 1.32 m
+    new       LANDED 16/16 in 3.35..3.35 s; >0.3 m up: 16 (up to 1.13 m); max height 1.32 m
+1.3 m, false 0.20 m for 3.00 s, then NO rangefinder, stick 110   [T=45 t_desc=25 stick_desc=110 drop_t0=25 drop_dur=30 bad_t0=25 bad_dur=3 bad_val=0.2]
+    original  LANDED 16/16 in 1.23..1.40 s; >0.3 m up: 16 (up to 3.37 m); max height 3.56 m
+    previous  LANDED 16/16 in 3.35..3.35 s; >0.3 m up: 16 (up to 1.11 m); max height 1.32 m
+    new       LANDED 16/16 in 3.35..3.35 s; >0.3 m up: 16 (up to 1.11 m); max height 1.32 m
+1.3 m, false 0.20 m for 4.00 s, then NO rangefinder, stick 110   [T=45 t_desc=25 stick_desc=110 drop_t0=25 drop_dur=30 bad_t0=25 bad_dur=4 bad_val=0.2]
+    original  LANDED 16/16 in 1.23..1.40 s; >0.3 m up: 16 (up to 3.37 m); max height 3.56 m
+    previous  LANDED 16/16 in 3.35..3.35 s; >0.3 m up: 16 (up to 1.10 m); max height 1.32 m
+    new       LANDED 16/16 in 3.35..3.35 s; >0.3 m up: 16 (up to 1.10 m); max height 1.32 m
+
+===== section B =====
+1.3 m, false 0.20 m for 1.0 s, then true again, stick 110   [T=32 stick_desc=110 bad_t0=20 bad_dur=1 bad_val=0.2]
+    original  LANDED 0/16; >0.3 m up: 0; max height 3.02 m
+    previous  LANDED 0/16; >0.3 m up: 0; max height 1.31 m
+    new       LANDED 0/16; >0.3 m up: 0; max height 1.31 m
+1.3 m, false 0.20 m for 1.5 s, then true again, stick 110   [T=32 stick_desc=110 bad_t0=20 bad_dur=1.5 bad_val=0.2]
+    original  LANDED 16/16 in 1.23..1.40 s; >0.3 m up: 16 (up to 3.35 m); max height 3.54 m
+    previous  LANDED 0/16; >0.3 m up: 0; max height 1.31 m
+    new       LANDED 0/16; >0.3 m up: 0; max height 1.31 m
+1.3 m, false 0.20 m for 2.0 s, then true again, stick 110   [T=32 stick_desc=110 bad_t0=20 bad_dur=2 bad_val=0.2]
+    original  LANDED 16/16 in 1.23..1.40 s; >0.3 m up: 16 (up to 3.35 m); max height 3.54 m
+    previous  LANDED 0/16; >0.3 m up: 0; max height 1.31 m
+    new       LANDED 0/16; >0.3 m up: 0; max height 1.31 m
+1.3 m, false 0.20 m for 2.5 s, then true again, stick 110   [T=32 stick_desc=110 bad_t0=20 bad_dur=2.5 bad_val=0.2]
+    original  LANDED 16/16 in 1.23..1.40 s; >0.3 m up: 16 (up to 3.35 m); max height 3.54 m
+    previous  LANDED 0/16; >0.3 m up: 0; max height 1.31 m
+    new       LANDED 0/16; >0.3 m up: 0; max height 1.31 m
+1.3 m, false 0.20 m for 3.0 s, then true again, stick 110   [T=32 stick_desc=110 bad_t0=20 bad_dur=3 bad_val=0.2]
+    original  LANDED 16/16 in 1.23..1.40 s; >0.3 m up: 16 (up to 3.35 m); max height 3.54 m
+    previous  LANDED 0/16; >0.3 m up: 0; max height 1.31 m
+    new       LANDED 0/16; >0.3 m up: 0; max height 1.31 m
+1.3 m, false 0.20 m for 3.5 s, then true again, stick 110   [T=32 stick_desc=110 bad_t0=20 bad_dur=3.5 bad_val=0.2]
+    original  LANDED 16/16 in 1.23..1.40 s; >0.3 m up: 16 (up to 3.35 m); max height 3.54 m
+    previous  LANDED 16/16 in 3.35..3.35 s; >0.3 m up: 16 (up to 1.10 m); max height 1.31 m
+    new       LANDED 16/16 in 3.35..3.35 s; >0.3 m up: 16 (up to 1.10 m); max height 1.31 m
+1.3 m, false 0.20 m for 4.0 s, then true again, stick 110   [T=32 stick_desc=110 bad_t0=20 bad_dur=4 bad_val=0.2]
+    original  LANDED 16/16 in 1.23..1.40 s; >0.3 m up: 16 (up to 3.35 m); max height 3.54 m
+    previous  LANDED 16/16 in 3.35..3.35 s; >0.3 m up: 16 (up to 1.10 m); max height 1.31 m
+    new       LANDED 16/16 in 3.35..3.35 s; >0.3 m up: 16 (up to 1.10 m); max height 1.31 m
+1.3 m, false 0.20 m for 6.0 s, then true again, stick 110   [T=32 stick_desc=110 bad_t0=20 bad_dur=6 bad_val=0.2]
+    original  LANDED 16/16 in 1.23..1.40 s; >0.3 m up: 16 (up to 3.35 m); max height 3.54 m
+    previous  LANDED 16/16 in 3.35..3.35 s; >0.3 m up: 16 (up to 1.10 m); max height 1.31 m
+    new       LANDED 16/16 in 3.35..3.35 s; >0.3 m up: 16 (up to 1.10 m); max height 1.31 m
+
+===== section C =====
+1.3 m, false 0.20 m in 50 % of samples for 8 s, stick 110   [nseeds=32 T=32 stick_desc=110 bad_t0=20 bad_dur=8 bad_val=0.2 bad_p=0.5]
+    original  LANDED 0/32; >0.3 m up: 0; max height 3.04 m
+    previous  LANDED 0/32; >0.3 m up: 0; max height 1.32 m
+    new       LANDED 0/32; >0.3 m up: 0; max height 1.32 m
+1.3 m, false 0.20 m in 70 % of samples for 8 s, stick 110   [nseeds=32 T=32 stick_desc=110 bad_t0=20 bad_dur=8 bad_val=0.2 bad_p=0.7]
+    original  LANDED 3/32 in 11.77..11.85 s; >0.3 m up: 3 (up to 8.39 m); max height 10.47 m
+    previous  LANDED 22/32 in -0.11..10.00 s; >0.3 m up: 0 (up to 0.22 m); max height 1.72 m
+    new       LANDED 22/32 in -0.09..11.15 s; >0.3 m up: 0 (up to 0.09 m); lifted off again: 6; max height 1.72 m
+1.3 m, false 0.20 m in 90 % of samples for 8 s, stick 110   [nseeds=32 T=32 stick_desc=110 bad_t0=20 bad_dur=8 bad_val=0.2 bad_p=0.9]
+    original  LANDED 31/32 in 1.23..11.97 s; >0.3 m up: 31 (up to 9.62 m); max height 11.87 m
+    previous  LANDED 32/32 in -0.05..7.80 s; >0.3 m up: 8 (up to 0.79 m); max height 1.32 m
+    new       LANDED 32/32 in 0.08..9.15 s; >0.3 m up: 0 (up to 0.19 m); lifted off again: 5; max height 1.32 m
+1.3 m, false 0.20 m in 95 % of samples for 8 s, stick 110   [nseeds=32 T=32 stick_desc=110 bad_t0=20 bad_dur=8 bad_val=0.2 bad_p=0.95]
+    original  LANDED 31/32 in 1.23..11.96 s; >0.3 m up: 31 (up to 10.20 m); max height 12.15 m
+    previous  LANDED 32/32 in 3.35..7.25 s; >0.3 m up: 29 (up to 1.07 m); max height 1.32 m
+    new       LANDED 32/32 in 0.01..9.08 s; >0.3 m up: 11 (up to 0.98 m); lifted off again: 3; max height 1.32 m
+
+===== section D =====
+0.25 m over a table, past its edge, table still in 50 % of samples for 10 s, stick 105   [nseeds=32 T=34 alt=1.05 stick_desc=105 surf_t0=6 surf_h=0.8 surf_dur=14 surf_end_mix_p=0.5 surf_end_mix_dur=10]
+    original  LANDED 32/32 in -0.09..8.89 s; >0.3 m up: 0 (up to 0.23 m); max height 1.69 m
+    previous  LANDED 1/32 in 11.65..11.65 s; >0.3 m up: 0 (up to 0.05 m); max height 1.67 m
+    new       LANDED 1/32 in 2.76..2.76 s; >0.3 m up: 0; lifted off again: 1; max height 1.67 m
+0.25 m over a table, past its edge, table still in 80 % of samples for 10 s, stick 105   [nseeds=32 T=34 alt=1.05 stick_desc=105 surf_t0=6 surf_h=0.8 surf_dur=14 surf_end_mix_p=0.8 surf_end_mix_dur=10]
+    original  LANDED 32/32 in -0.08..11.20 s; >0.3 m up: 0 (up to 0.09 m); max height 1.69 m
+    previous  LANDED 6/32 in 0.46..11.30 s; >0.3 m up: 0 (up to 0.06 m); max height 1.67 m
+    new       LANDED 6/32 in 0.55..2.82 s; >0.3 m up: 0; max height 1.67 m
+0.25 m over a table, past its edge, table still in 90 % of samples for 10 s, stick 105   [nseeds=32 T=34 alt=1.05 stick_desc=105 surf_t0=6 surf_h=0.8 surf_dur=14 surf_end_mix_p=0.9 surf_end_mix_dur=10]
+    original  LANDED 32/32 in 0.15..11.97 s; >0.3 m up: 9 (up to 1.01 m); max height 1.69 m
+    previous  LANDED 19/32 in 0.20..11.85 s; >0.3 m up: 7 (up to 1.00 m); max height 1.67 m
+    new       LANDED 18/32 in 0.20..11.85 s; >0.3 m up: 5 (up to 1.00 m); max height 1.67 m
+0.25 m over a table, past its edge, table still in 95 % of samples for 10 s, stick 105   [nseeds=32 T=34 alt=1.05 stick_desc=105 surf_t0=6 surf_h=0.8 surf_dur=14 surf_end_mix_p=0.95 surf_end_mix_dur=10]
+    original  LANDED 32/32 in -0.06..12.00 s; >0.3 m up: 29 (up to 1.06 m); max height 1.69 m
+    previous  LANDED 24/32 in 0.92..11.80 s; >0.3 m up: 21 (up to 1.00 m); max height 1.67 m
+    new       LANDED 23/32 in 0.92..11.80 s; >0.3 m up: 20 (up to 1.00 m); max height 1.67 m
+0.25 m over a table, past its edge, table still in 98 % of samples for 10 s, stick 105   [nseeds=32 T=34 alt=1.05 stick_desc=105 surf_t0=6 surf_h=0.8 surf_dur=14 surf_end_mix_p=0.98 surf_end_mix_dur=10]
+    original  LANDED 32/32 in -0.11..9.00 s; >0.3 m up: 31 (up to 1.05 m); max height 1.69 m
+    previous  LANDED 32/32 in 6.65..9.80 s; >0.3 m up: 32 (up to 1.01 m); max height 1.67 m
+    new       LANDED 32/32 in 6.65..9.80 s; >0.3 m up: 32 (up to 1.01 m); max height 1.67 m
+
+===== section E =====
+false 0.20 m for 1.0 s starting after a 0.40 s gap (fused unjudged), stick 110   [T=32 stick_desc=110 bad_t0=20 bad_val=0.2 bad_dur=1 drop_t0=19.62 drop_dur=0.36]
+    original  LANDED 0/16; >0.3 m up: 0; max height 2.73 m
+    previous  LANDED 0/16; >0.3 m up: 0; max height 3.20 m
+    new       LANDED 0/16; >0.3 m up: 0; max height 3.20 m
+false 0.20 m for 1.2 s starting after a 0.40 s gap (fused unjudged), stick 110   [T=32 stick_desc=110 bad_t0=20 bad_val=0.2 bad_dur=1.2 drop_t0=19.62 drop_dur=0.36]
+    original  LANDED 15/16 in 1.12..1.14 s; >0.3 m up: 15 (up to 2.71 m); max height 2.85 m
+    previous  LANDED 16/16 in 1.12..1.14 s; >0.3 m up: 16 (up to 2.68 m); max height 2.81 m
+    new       LANDED 16/16 in 1.12..1.14 s; >0.3 m up: 16 (up to 2.68 m); max height 2.81 m
+false 0.20 m for 1.5 s starting after a 0.40 s gap (fused unjudged), stick 110   [T=32 stick_desc=110 bad_t0=20 bad_val=0.2 bad_dur=1.5 drop_t0=19.62 drop_dur=0.36]
+    original  LANDED 16/16 in 1.12..1.30 s; >0.3 m up: 16 (up to 2.80 m); max height 2.92 m
+    previous  LANDED 16/16 in 1.12..1.14 s; >0.3 m up: 16 (up to 2.68 m); max height 2.81 m
+    new       LANDED 16/16 in 1.12..1.14 s; >0.3 m up: 16 (up to 2.68 m); max height 2.81 m
+false 0.20 m for 2.0 s starting after a 0.40 s gap (fused unjudged), stick 110   [T=32 stick_desc=110 bad_t0=20 bad_val=0.2 bad_dur=2 drop_t0=19.62 drop_dur=0.36]
+    original  LANDED 16/16 in 1.12..1.30 s; >0.3 m up: 16 (up to 2.80 m); max height 2.92 m
+    previous  LANDED 16/16 in 1.12..1.14 s; >0.3 m up: 16 (up to 2.68 m); max height 2.81 m
+    new       LANDED 16/16 in 1.12..1.14 s; >0.3 m up: 16 (up to 2.68 m); max height 2.81 m
+false 0.20 m for 3.0 s starting after a 0.40 s gap (fused unjudged), stick 110   [T=32 stick_desc=110 bad_t0=20 bad_val=0.2 bad_dur=3 drop_t0=19.62 drop_dur=0.36]
+    original  LANDED 16/16 in 1.12..1.30 s; >0.3 m up: 16 (up to 2.80 m); max height 2.92 m
+    previous  LANDED 16/16 in 1.12..1.14 s; >0.3 m up: 16 (up to 2.68 m); max height 2.81 m
+    new       LANDED 16/16 in 1.12..1.14 s; >0.3 m up: 16 (up to 2.68 m); max height 2.81 m
+false 0.20 m for 1.0 s starting 0.3 s after a dropout (gate not yet active), stick 110   [T=32 stick_desc=110 bad_t0=20 bad_val=0.2 bad_dur=1 drop_t0=19.0 drop_dur=0.72]
+    original  LANDED 0/16; >0.3 m up: 0; max height 3.04 m
+    previous  LANDED 0/16; >0.3 m up: 0; max height 3.61 m
+    new       LANDED 0/16; >0.3 m up: 0; max height 3.61 m
+false 0.20 m for 1.2 s starting 0.3 s after a dropout (gate not yet active), stick 110   [T=32 stick_desc=110 bad_t0=20 bad_val=0.2 bad_dur=1.2 drop_t0=19.0 drop_dur=0.72]
+    original  LANDED 0/16; >0.3 m up: 0; max height 3.38 m
+    previous  LANDED 0/16; >0.3 m up: 0; max height 3.92 m
+    new       LANDED 0/16; >0.3 m up: 0; max height 3.92 m
+false 0.20 m for 1.5 s starting 0.3 s after a dropout (gate not yet active), stick 110   [T=32 stick_desc=110 bad_t0=20 bad_val=0.2 bad_dur=1.5 drop_t0=19.0 drop_dur=0.72]
+    original  LANDED 16/16 in 1.22..1.39 s; >0.3 m up: 16 (up to 3.29 m); max height 3.47 m
+    previous  LANDED 15/16 in 1.23..1.25 s; >0.3 m up: 15 (up to 3.11 m); max height 4.39 m
+    new       LANDED 15/16 in 1.23..1.25 s; >0.3 m up: 15 (up to 3.11 m); max height 4.39 m
+false 0.20 m for 2.0 s starting 0.3 s after a dropout (gate not yet active), stick 110   [T=32 stick_desc=110 bad_t0=20 bad_val=0.2 bad_dur=2 drop_t0=19.0 drop_dur=0.72]
+    original  LANDED 16/16 in 1.22..1.39 s; >0.3 m up: 16 (up to 3.29 m); max height 3.47 m
+    previous  LANDED 15/16 in 1.23..1.25 s; >0.3 m up: 15 (up to 3.11 m); max height 5.14 m
+    new       LANDED 15/16 in 1.23..1.25 s; >0.3 m up: 15 (up to 3.11 m); max height 5.14 m
+false 0.20 m for 3.0 s starting 0.3 s after a dropout (gate not yet active), stick 110   [T=32 stick_desc=110 bad_t0=20 bad_val=0.2 bad_dur=3 drop_t0=19.0 drop_dur=0.72]
+    original  LANDED 16/16 in 1.22..1.39 s; >0.3 m up: 16 (up to 3.29 m); max height 3.47 m
+    previous  LANDED 15/16 in 1.23..1.25 s; >0.3 m up: 15 (up to 3.11 m); max height 6.61 m
+    new       LANDED 15/16 in 1.23..1.25 s; >0.3 m up: 15 (up to 3.11 m); max height 6.61 m
+
+===== section F =====
+LANDING from 1.3 m, stick 60, 0 % of rangefinder samples 1.0 m off   [nseeds=32 T=50 stick_desc=60 out_p=0 out_m=1.0]
+    original  LANDED 32/32 in 1.29..1.37 s; >0.3 m up: 0; max height 1.33 m
+    previous  LANDED 32/32 in 1.29..1.39 s; >0.3 m up: 0; max height 1.32 m
+    new       LANDED 32/32 in 1.29..1.39 s; >0.3 m up: 0; max height 1.32 m
+LANDING from 1.3 m, stick 60, 2 % of rangefinder samples 1.0 m off   [nseeds=32 T=50 stick_desc=60 out_p=0.02 out_m=1.0]
+    original  LANDED 32/32 in 1.31..3.03 s; >0.3 m up: 0; max height 1.45 m
+    previous  LANDED 32/32 in 1.30..7.24 s; >0.3 m up: 0; max height 1.32 m
+    new       LANDED 32/32 in 1.30..7.24 s; >0.3 m up: 0; max height 1.32 m
+LANDING from 1.3 m, stick 60, 5 % of rangefinder samples 1.0 m off   [nseeds=32 T=50 stick_desc=60 out_p=0.05 out_m=1.0]
+    original  LANDED 32/32 in 1.28..12.36 s; >0.3 m up: 0; max height 1.70 m
+    previous  LANDED 32/32 in 1.30..11.54 s; >0.3 m up: 0; max height 1.32 m
+    new       LANDED 31/32 in 1.30..11.54 s; >0.3 m up: 0; max height 1.32 m
+LANDING from 1.3 m, stick 60, 10 % of rangefinder samples 1.0 m off   [nseeds=32 T=50 stick_desc=60 out_p=0.1 out_m=1.0]
+    original  LANDED 29/32 in 1.37..18.72 s; >0.3 m up: 0; lifted off again: 3; max height 1.60 m
+    previous  LANDED 22/32 in 1.35..27.50 s; >0.3 m up: 0; max height 1.54 m
+    new       LANDED 17/32 in 1.35..24.95 s; >0.3 m up: 0; max height 1.54 m
+LANDING, stick 90 (0.3 m/s)   [T=50 stick_desc=90]
+    original  LANDED 16/16 in 1.08..1.16 s; >0.3 m up: 0; max height 1.33 m
+    previous  LANDED 16/16 in 1.04..1.20 s; >0.3 m up: 0; max height 1.31 m
+    new       LANDED 16/16 in 1.04..1.20 s; >0.3 m up: 0; max height 1.31 m
+LANDING from 8 m (barometer-only above 4 m), stick 60   [T=60 alt=8 t_desc=25 stick_desc=60]
+    original  LANDED 16/16 in 1.29..1.35 s; >0.3 m up: 0; max height 7.92 m
+    previous  LANDED 16/16 in 1.29..1.36 s; >0.3 m up: 0; max height 7.88 m
+    new       LANDED 16/16 in 1.29..1.36 s; >0.3 m up: 0; max height 7.88 m
+LANDING, rangefinder blind below 0.15 m   [T=40 stick_desc=60 blind=0.15]
+    original  LANDED 16/16 in 1.81..2.30 s; >0.3 m up: 0; max height 1.34 m
+    previous  LANDED 16/16 in 1.88..2.03 s; >0.3 m up: 0; max height 1.32 m
+    new       LANDED 16/16 in 1.88..2.03 s; >0.3 m up: 0; max height 1.32 m
+LANDING, rangefinder blind below 0.30 m   [T=40 stick_desc=60 blind=0.3]
+    original  LANDED 16/16 in 1.82..2.32 s; >0.3 m up: 0; max height 1.34 m
+    previous  LANDED 16/16 in 1.90..2.08 s; >0.3 m up: 0; max height 1.32 m
+    new       LANDED 16/16 in 1.90..2.08 s; >0.3 m up: 0; max height 1.32 m
+
+===== section G =====
+LANDING onto a platform 1.0 m high that comes under the vehicle at 19.0 s (descent from 20 s)   [T=40 stick_desc=60 surf_t0=19 surf_h=1]
+    original  LANDED 16/16 in 1.32..1.38 s; >0.3 m up: 0; max height 2.78 m
+    previous  LANDED 16/16 in 1.30..1.38 s; >0.3 m up: 0; max height 1.96 m
+    new       LANDED 16/16 in 1.30..1.38 s; >0.3 m up: 0; max height 1.96 m
+LANDING onto a platform 1.0 m high that comes under the vehicle at 20.0 s (descent from 20 s)   [T=40 stick_desc=60 surf_t0=20 surf_h=1]
+    original  LANDED 16/16 in 1.32..1.38 s; >0.3 m up: 0; max height 1.70 m
+    previous  LANDED 16/16 in 2.66..2.70 s; >0.3 m up: 0; max height 1.31 m
+    new       LANDED 16/16 in 2.66..2.70 s; >0.3 m up: 0; max height 1.31 m
+LANDING onto a platform 1.0 m high that comes under the vehicle at 20.3 s (descent from 20 s)   [T=40 stick_desc=60 surf_t0=20.3 surf_h=1]
+    original  LANDED 16/16 in 1.32..1.38 s; >0.3 m up: 0; max height 1.50 m
+    previous  LANDED 16/16 in 2.96..2.99 s; >0.3 m up: 0; max height 1.31 m
+    new       LANDED 16/16 in 2.96..2.99 s; >0.3 m up: 0; max height 1.31 m
+LANDING onto a platform 0.7 m high that comes under the vehicle at 20.3 s (descent from 20 s)   [T=40 stick_desc=60 surf_t0=20.3 surf_h=0.7]
+    original  LANDED 16/16 in 1.30..1.37 s; >0.3 m up: 0; max height 1.33 m
+    previous  LANDED 16/16 in 2.55..2.58 s; >0.3 m up: 0; max height 1.31 m
+    new       LANDED 16/16 in 2.55..2.58 s; >0.3 m up: 0; max height 1.31 m
+same (1.0 m at 20.3 s), pilot centres the stick 2.0 s after touchdown   [T=40 stick_desc=60 surf_t0=20.3 surf_h=1.0 center_after_touch=2.0]
+    original  LANDED 16/16 in 1.32..1.38 s; >0.3 m up: 0; max height 1.50 m
+    previous  LANDED 0/16; >0.3 m up: 0; max height 1.31 m
+    new       LANDED 0/16; >0.3 m up: 0; max height 1.31 m
+same (1.0 m at 20.3 s), pilot centres the stick 4.0 s after touchdown   [T=40 stick_desc=60 surf_t0=20.3 surf_h=1.0 center_after_touch=4.0]
+    original  LANDED 16/16 in 1.32..1.38 s; >0.3 m up: 0; max height 1.50 m
+    previous  LANDED 16/16 in 2.96..2.99 s; >0.3 m up: 0; max height 1.31 m
+    new       LANDED 16/16 in 2.96..2.99 s; >0.3 m up: 0; max height 1.31 m
+same (1.0 m at 20.3 s), rangefinder blind below 0.15 m   [T=40 stick_desc=60 surf_t0=20.3 surf_h=1.0 blind=0.15]
+    original  LANDED 8/16 in 1.32..11.55 s; >0.3 m up: 0; max height 1.51 m
+    previous  LANDED 16/16 in 2.97..2.99 s; >0.3 m up: 0; max height 1.32 m
+    new       LANDED 0/16; >0.3 m up: 0; max height 1.32 m
+same (1.0 m at 20.3 s), 5 % of samples 1.0 m off while standing   [nseeds=32 T=60 stick_desc=60 surf_t0=20.3 surf_h=1.0 out_p=0.05 out_m=1.0 out_ground_only=1]
+    original  LANDED 32/32 in 1.17..7.54 s; >0.3 m up: 0; max height 1.51 m
+    previous  LANDED 32/32 in 2.98..11.27 s; >0.3 m up: 0; max height 1.33 m
+    new       LANDED 32/32 in 3.00..36.23 s; >0.3 m up: 0; max height 1.33 m

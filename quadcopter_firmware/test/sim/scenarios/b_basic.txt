@@ -1,0 +1,28 @@
+# default sensors: hover, gentle, aggressive
+hover60 | fly | T=60
+gentle120 | fly | T=120 man=1
+aggr120 | fly | T=120 man=2
+# vibration sweeps on gentle flight (acc_vib = white sigma per axis at hover thrust; gate threshold 2.5 m/s^2 on HF magnitude)
+gentle_av13 | fly | T=120 man=1 acc_vib=1.3
+gentle_av16 | fly | T=120 man=1 acc_vib=1.6
+gentle_av20 | fly | T=120 man=1 acc_vib=2.0
+gentle_av30 | fly | T=120 man=1 acc_vib=3.0
+aggr_av16 | fly | T=120 man=2 acc_vib=1.6
+aggr_av20 | fly | T=120 man=2 acc_vib=2.0
+aggr_av30 | fly | T=120 man=2 acc_vib=3.0
+hover_av20 | fly | T=120 acc_vib=2.0
+hover_av30 | fly | T=120 acc_vib=3.0
+# gyro vibration noise sweep
+gentle_gv03 | fly | T=120 man=1 gyr_vib=0.3
+gentle_gv5 | fly | T=120 man=1 gyr_vib=5
+gentle_gv15 | fly | T=120 man=1 gyr_vib=15
+aggr_gv15 | fly | T=120 man=2 gyr_vib=15
+# compass noise sweep, baro noise sweep
+gentle_mn003 | fly | T=120 man=1 mag_noise=0.003
+gentle_mn03 | fly | T=120 man=1 mag_noise=0.03
+gentle_bn03 | fly | T=120 man=1 baro_noise=0.3
+# no rangefinder (broken or absent)
+gentle_norange | fly | T=120 man=1 range_on=0
+# high flight above rangefinder range
+gentle_high | fly | T=120 man=1 alt=8 climb=1.5
+aggr_high | fly | T=120 man=2 alt=8 climb=1.5

@@ -1,0 +1,39 @@
+# claim (e): rangefinder reading steps by +0.5 / +1.0 m (ground lower) for 0.5 s while hovering at 1.5 m; event at 20 s, window 20..26 s
+gs_p05_05 | ev | T=40 win_a=20 win_b=26 ground_step_t0=20 ground_step_dur=0.5 ground_step_m=-0.5
+gs_p10_05 | ev | T=40 win_a=20 win_b=26 ground_step_t0=20 ground_step_dur=0.5 ground_step_m=-1.0
+# other durations around the 10-reject boundary
+gs_p05_03 | ev | T=40 win_a=20 win_b=26 ground_step_t0=20 ground_step_dur=0.3 ground_step_m=-0.5
+gs_p05_06 | ev | T=40 win_a=20 win_b=26 ground_step_t0=20 ground_step_dur=0.6 ground_step_m=-0.5
+gs_p05_10 | ev | T=40 win_a=20 win_b=26 ground_step_t0=20 ground_step_dur=1.0 ground_step_m=-0.5
+gs_p10_10 | ev | T=40 win_a=20 win_b=26 ground_step_t0=20 ground_step_dur=1.0 ground_step_m=-1.0
+gs_p10_20 | ev | T=40 win_a=20 win_b=26 ground_step_t0=20 ground_step_dur=2.0 ground_step_m=-1.0
+gs_p10_perm | ev | T=40 win_a=20 win_b=26 ground_step_t0=20 ground_step_dur=1e9 ground_step_m=-1.0
+# obstacle under the vehicle (reading shorter): 0.3, 0.5, 1.0 m; brief / permanent
+gs_m03_perm | ev | T=40 win_a=20 win_b=26 ground_step_t0=20 ground_step_dur=1e9 ground_step_m=0.3
+gs_m05_05 | ev | T=40 win_a=20 win_b=26 ground_step_t0=20 ground_step_dur=0.5 ground_step_m=0.5
+gs_m05_perm | ev | T=40 win_a=20 win_b=26 ground_step_t0=20 ground_step_dur=1e9 ground_step_m=0.5
+gs_m10_perm | ev | T=40 win_a=20 win_b=26 ground_step_t0=20 ground_step_dur=1e9 ground_step_m=1.0
+gs_m15_perm_alt25 | ev | T=40 alt=2.5 win_a=20 win_b=26 ground_step_t0=20 ground_step_dur=1e9 ground_step_m=1.5
+# small step just inside / outside the gate (0.2, 0.25, 0.3 m), permanent
+gs_m02_perm | ev | T=40 win_a=20 win_b=26 ground_step_t0=20 ground_step_dur=1e9 ground_step_m=0.2
+gs_m025_perm | ev | T=40 win_a=20 win_b=26 ground_step_t0=20 ground_step_dur=1e9 ground_step_m=0.25
+# repeated obstacles (1 s every 3 s; 0.6 s every 1.2 s) 0.5 m, gentle manoeuvring
+gs_rep_1of3 | ev | T=80 man=1 win_a=20 win_b=80 ground_step_t0=20 ground_step_dur=1.0 ground_step_period=3 ground_step_m=0.5
+gs_rep_06of12 | ev | T=80 man=1 win_a=20 win_b=80 ground_step_t0=20 ground_step_dur=0.6 ground_step_period=1.2 ground_step_m=0.5
+gs_rep_04of08 | ev | T=80 man=1 win_a=20 win_b=80 ground_step_t0=20 ground_step_dur=0.4 ground_step_period=0.8 ground_step_m=0.5
+# random outliers (2 % and 10 % of readings off by +-0.5 m), random invalid readings 30 %
+rng_spike2 | fly | T=80 man=1 range_spike_p=0.02 range_spike_m=0.5
+rng_spike10 | fly | T=80 man=1 range_spike_p=0.10 range_spike_m=0.5
+rng_drop30 | fly | T=80 man=1 range_drop_p=0.3
+# dropouts 5 s, periodic 0.3 s of every 1 s
+rng_out5 | ev | T=40 man=1 win_a=20 win_b=30 range_drop_t0=20 range_drop_dur=5
+rng_out_rep | ev | T=80 man=1 win_a=20 win_b=80 range_drop_t0=20 range_drop_dur=0.3 range_drop_period=1
+# stuck rangefinder for 10 s while climbing 1.5 -> 3 m
+rng_stuck_climb | ev | T=50 win_a=20 win_b=36 range_stuck_t0=20 range_stuck_dur=10 t_alt2=22 alt2=3.0
+# beyond max range and back, with a slow barometer drift of +-1.5 m (period 120 s) underneath
+rng_hi_back | ev | T=80 win_a=18 win_b=80 t_alt2=20 alt2=7 t_alt3=45 alt3=1.5
+rng_hi_back_bd | ev | T=80 win_a=18 win_b=80 t_alt2=20 alt2=7 t_alt3=45 alt3=1.5 baro_drift_m=1.5 baro_drift_period=120
+rng_hi_back_bdfast | ev | T=80 win_a=18 win_b=80 t_alt2=20 alt2=7 t_alt3=45 alt3=1.5 baro_drift_lin=0.08 baro_drift_t0=22
+rng_hi_back_bd_fastdesc | ev | T=80 win_a=18 win_b=80 t_alt2=20 alt2=7 t_alt3=45 alt3=1.0 climb3=3 baro_drift_lin=0.08 baro_drift_t0=22
+# baro drift under a valid rangefinder (10 min, +-1.5 m, period 300 s)
+bd_under_range | fly | T=600 man=1 baro_drift_m=1.5 baro_drift_period=300

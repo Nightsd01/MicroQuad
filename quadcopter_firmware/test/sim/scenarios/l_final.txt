@@ -1,0 +1,7 @@
+c_silent_hover | ev | T=340 mag_silent_t0=30 mag_silent_dur=300 win_a=30 win_b=329.9
+c_silent_gentle | ev | T=340 man=1 mag_silent_t0=30 mag_silent_dur=300 win_a=30 win_b=329.9
+c_silent_aggr | ev | T=340 man=2 mag_silent_t0=30 mag_silent_dur=300 win_a=30 win_b=329.9
+fix_gbrw_mfv_hover | fly | T=335 motor_field=1.0 motor_el=90 t_arm=30 t_to=35 cfg_gbrw=5e-5
+fix_gbrw_mfo_hover | fly | T=335 motor_field=1.0 t_arm=30 t_to=35 cfg_gbrw=5e-5
+fix_gbrw_mfo_gentle | fly | T=335 man=1 motor_field=1.0 t_arm=30 t_to=35 cfg_gbrw=5e-5
+fix_gbrw_gentle_nofield | fly | T=335 man=1 t_arm=30 t_to=35 cfg_gbrw=5e-5
