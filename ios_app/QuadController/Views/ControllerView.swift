@@ -32,9 +32,9 @@ public struct ControllerView : View {
   @State private var dragOffset : CGPoint?
   
   @State private var withinMagneticTolerance = true
-  
-  private let configuration : StickConfiguration
-  
+
+  @ObservedObject private var configuration : StickConfiguration
+
   private var lastDragDate : Date?
   
   private let impactGenerator = UIImpactFeedbackGenerator(style: .medium)
@@ -75,9 +75,20 @@ public struct ControllerView : View {
           )
       }
       .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
+      // A flight mode switch changes what the throttle stick MEANS. A stick
+      // parked at 70% travel in Stabilize would read as "climb at max rate"
+      // the instant Alt-Hold engages, so snap it to center and transmit that
+      // immediately. Going the other way we deliberately keep the current
+      // position: Stabilize's center is ~hover throttle, and snapping to the
+      // bottom would cut thrust mid-air.
+      .onChange(of: configuration.verticalDefaultStickLocation) { _, newValue in
+        guard newValue == .center else { return }
+        dragOffset = defaultDragOffset()
+        handlePositionUpdate(endGesture: true)
+      }
     })
   }
-  
+
   private func offsetToCoordinate(_ geometry : GeometryProxy) -> CGPoint {
     guard bluetoothStickController.isConnected,
             let stickPosition = configuration.stickType == .left ? bluetoothStickController.leftStickValues : bluetoothStickController.rightStickValues else {
@@ -92,54 +103,57 @@ public struct ControllerView : View {
                    y: geometry.frame(in: .local).minY + (geometry.size.height / 2.0) + offset.y)
   }
   
+  // Offsets are in the control's own coordinate space, where the travel limit
+  // is half the control's size - the same clamp handleDrag applies. It has to
+  // track kSize, which halves when a physical gamepad is connected; a
+  // hardcoded 100 put `.begin` off the bottom of the small control and
+  // produced a negative (below-zero) throttle value.
   private func defaultDragOffset() -> CGPoint {
     var horizontal = 0.0
     var vertical = 0.0
 
     switch configuration.verticalDefaultStickLocation {
       case .begin:
-        vertical = 100.0
+        vertical = kSize.height / 2.0
         break
       case .center:
         vertical = 0.0
         break
       case .end:
-        vertical = -100.0
+        vertical = -(kSize.height / 2.0)
         break
     }
     switch configuration.horizontalDefaultStickLocation {
     case .begin:
-      horizontal = 100.0
+      horizontal = kSize.width / 2.0
       break
     case .center:
       horizontal = 0.0
       break
     case .end:
-      horizontal = -100.0
+      horizontal = -(kSize.width / 2.0)
       break
     }
     return CGPoint(x: horizontal, y: vertical)
   }
-  
+
   private func handleDragEnd(_ gesture : DragGesture.Value, _ geometry : GeometryProxy) {
-    if (configuration.returnsToDefaultForAxes.count > 0) {
-      let defaultOffset = defaultDragOffset()
-      var newOffset = dragOffset ?? defaultOffset
-      
-      if (!geometry.frame(in: .global).contains(gesture.location)) {
-        newOffset = defaultOffset
-        
-      } else {
-        if (configuration.returnsToDefaultForAxes.contains(.horizontal)) {
-          newOffset.x = defaultOffset.x
-        }
-        if (configuration.returnsToDefaultForAxes.contains(.vertical)) {
-          newOffset.y = defaultOffset.y
-        }
-      }
-      dragOffset = newOffset
-      handlePositionUpdate(geometry, endGesture: true)
+    guard !configuration.returnsToDefaultForAxes.isEmpty else { return }
+    let defaultOffset = defaultDragOffset()
+    var newOffset = dragOffset ?? defaultOffset
+
+    // Per-axis, whether or not the gesture ended inside the control. Resetting
+    // both axes on a drag-off (as this used to) would slam Stabilize's
+    // non-spring throttle to the bottom and cut thrust the moment a thumb
+    // slid off the pad.
+    if (configuration.returnsToDefaultForAxes.contains(.horizontal)) {
+      newOffset.x = defaultOffset.x
     }
+    if (configuration.returnsToDefaultForAxes.contains(.vertical)) {
+      newOffset.y = defaultOffset.y
+    }
+    dragOffset = newOffset
+    handlePositionUpdate(endGesture: true)
   }
   
   private func handleDrag(_ gesture : DragGesture.Value, _ geometry : GeometryProxy) {
@@ -180,11 +194,11 @@ public struct ControllerView : View {
     newOffset.y = max(0 - (kSize.height / 2), newOffset.y)
     newOffset.y = min(kSize.height / 2, newOffset.y)
     dragOffset = newOffset
-    
-    handlePositionUpdate(geometry, endGesture: false)
+
+    handlePositionUpdate(endGesture: false)
   }
-  
-  private func handlePositionUpdate(_ geometry : GeometryProxy, endGesture : Bool) {
+
+  private func handlePositionUpdate(endGesture : Bool) {
     guard let dragOffset = dragOffset else { return }
     let offset = CGPoint(x: (dragOffset.x + (kSize.width / 2)) / kSize.width,
                          y: 1.0 - ((dragOffset.y + (kSize.height / 2)) / kSize.height))
@@ -202,10 +216,11 @@ struct ControllerView_Previews: PreviewProvider {
     ControllerView(
       StickConfiguration(
         identifier: 0,
-        returnsToDefaultForAxes: Set<Axis>([.vertical, .horizontal]),
+        returnsToDefaultForAxes: Set<Axis>([.horizontal]),
         vibrates: true,
-        axis: .none,
-        stickType: .left),
+        axis: .vertical,
+        stickType: .left,
+        verticalDefaultStickLocation: .begin),
       bluetoothJoystickController /* bluetoothStickController */)
   }
 }

@@ -510,16 +510,26 @@ extension BLEController {
       packet.append(payload)
       self.quadStatus.updateTelemetry(withData: packet)
     }
+    // Republish the firmware's active mode so views observing this controller
+    // (notably the throttle stick's layout) can react to it
+    if let active = quadStatus.flightModeStatus?.activeMode, active != activeFlightMode {
+      activeFlightMode = active
+    }
   }
   
   // MARK: - PID Configuration Data Parsing
-  // Format: 21 floats (84 bytes total), all little-endian
+  // Format: 33 floats (132 bytes total), all little-endian
   // [0-35]: angleGains (yaw P,I,D, pitch P,I,D, roll P,I,D) = 9 floats
-  // [36-71]: rateGains (yaw P,I,D, pitch P,I,D, roll P,I,D) = 9 floats  
+  // [36-71]: rateGains (yaw P,I,D, pitch P,I,D, roll P,I,D) = 9 floats
   // [72-83]: verticalVelocityGains (P,I,D) = 3 floats
+  // [84-95]: horizontalVelocityGains (P,I,D) = 3 floats
+  // [96-107]: positionGains (P,I,D) = 3 floats
+  // [108-119]: altitudeRateGains (P,I,D) = 3 floats
+  // [120-131]: altitudeGains (P,I,D) = 3 floats
+  // Must stay in sync with PIDPreferences::serializeGains() in the firmware.
   fileprivate func handlePIDConfiguration(_ data: Data) {
-    guard data.count == 84 else { // 21 floats * 4 bytes
-      print("Invalid PID configuration data size: \(data.count), expected 84")
+    guard data.count == 132 else { // 33 floats * 4 bytes
+      print("Invalid PID configuration data size: \(data.count), expected 132")
       return
     }
     
@@ -582,7 +592,37 @@ extension BLEController {
       integral: readFloat(at: offset + 4),
       derivative: readFloat(at: offset + 8)
     )
-    
+    offset += 12
+
+    // Read GPS-mode outer loop gains
+    let horizontalVelocityGains = PIDValues(
+      proportional: readFloat(at: offset),
+      integral: readFloat(at: offset + 4),
+      derivative: readFloat(at: offset + 8)
+    )
+    offset += 12
+
+    let positionGains = PIDValues(
+      proportional: readFloat(at: offset),
+      integral: readFloat(at: offset + 4),
+      derivative: readFloat(at: offset + 8)
+    )
+    offset += 12
+
+    // Read the assisted-mode vertical loop gains (Alt-Hold + GPS)
+    let altitudeRateGains = PIDValues(
+      proportional: readFloat(at: offset),
+      integral: readFloat(at: offset + 4),
+      derivative: readFloat(at: offset + 8)
+    )
+    offset += 12
+
+    let altitudeGains = PIDValues(
+      proportional: readFloat(at: offset),
+      integral: readFloat(at: offset + 4),
+      derivative: readFloat(at: offset + 8)
+    )
+
     // Create the PIDsContainer with received values
     let receivedConfig = PIDsContainer(
       angleValues: PIDGains(
@@ -595,9 +635,13 @@ extension BLEController {
         pitchGains: ratePitch,
         rollGains: rateRoll
       ),
-      verticalGains: verticalGains
+      verticalGains: verticalGains,
+      horizontalVelocityGains: horizontalVelocityGains,
+      positionGains: positionGains,
+      altitudeRateGains: altitudeRateGains,
+      altitudeGains: altitudeGains
     )
-    
+
     // Store the received configuration
     self.lastReceivedPIDConfig = receivedConfig
     
@@ -614,5 +658,9 @@ extension BLEController {
     print("  Rate Pitch: P=\(ratePitch.proportional), I=\(ratePitch.integral), D=\(ratePitch.derivative)")
     print("  Rate Roll: P=\(rateRoll.proportional), I=\(rateRoll.integral), D=\(rateRoll.derivative)")
     print("  Vertical: P=\(verticalGains.proportional), I=\(verticalGains.integral), D=\(verticalGains.derivative)")
+    print("  HorizVel: P=\(horizontalVelocityGains.proportional), I=\(horizontalVelocityGains.integral), D=\(horizontalVelocityGains.derivative)")
+    print("  Position: P=\(positionGains.proportional), I=\(positionGains.integral), D=\(positionGains.derivative)")
+    print("  AltRate: P=\(altitudeRateGains.proportional), I=\(altitudeRateGains.integral), D=\(altitudeRateGains.derivative)")
+    print("  Altitude: P=\(altitudeGains.proportional), I=\(altitudeGains.integral), D=\(altitudeGains.derivative)")
   }
 }

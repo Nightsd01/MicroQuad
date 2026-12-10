@@ -38,6 +38,7 @@ class BLEController : NSObject, CBCentralManagerDelegate, CBPeripheralDelegate, 
   static let debugInfoCharacteristicUUID = "f0a0afee-0983-4691-adc5-02ee803f5418"
   static let pidTuningCharacteristicUUID = "58471750-7394-4659-bc69-09331eed05a3"
   static let l2capPSMCharacteristicUUID = "6c6892bc-7ade-4721-bc33-f71c245bb24a"
+  static let flightModeCharacteristicUUID = "7d1a44a6-2c33-4a4f-8f6b-1c9d3a2e5b70"
   
   // Current Time Service (CTS)
   static let CTS_SERVICE_UUID = "1805"
@@ -62,6 +63,7 @@ class BLEController : NSObject, CBCentralManagerDelegate, CBPeripheralDelegate, 
   var pidTuningCharacteristic : CBCharacteristic?
   var currentTimeCharacteristic: CBCharacteristic?
   var l2capPSMCharacteristic: CBCharacteristic?
+  var flightModeCharacteristic: CBCharacteristic?
 
   var lastUpdateTime : TimeInterval?
   var timer : Timer?
@@ -223,6 +225,13 @@ class BLEController : NSObject, CBCentralManagerDelegate, CBPeripheralDelegate, 
     connectionState = .disconnected
     stopConnectionMonitor()
     quadStatus.droneStage = nil
+    // The EKF health counters are since-boot values and the drone may come
+    // back rebooted - or running firmware that never sends them - so the last
+    // report must not linger as if it were live
+    quadStatus.ekfHealth = nil
+    // Nothing is flying an assisted mode once the link is gone; fall the
+    // throttle stick back to its Stabilize layout
+    activeFlightMode = .stabilize
     updateDelegateState()
     device = nil
 
@@ -249,6 +258,35 @@ class BLEController : NSObject, CBCentralManagerDelegate, CBPeripheralDelegate, 
 
   var deviceName: String {
     device?.name ?? "Drone"
+  }
+
+  // Flight mode requested by the user. The firmware's ACTIVE mode may differ
+  // (it health-gates the assisted modes) and arrives via FlightModeStatus
+  // telemetry.
+  @Published var requestedFlightMode: FlightMode = .stabilize
+
+  // Mirror of the firmware's ACTIVE mode, republished here so views observing
+  // this controller can react (QuadStatus is a nested ObservableObject and its
+  // changes do not propagate through BLEController on their own).
+  //
+  // The throttle stick's layout MUST follow this rather than the requested
+  // mode: a centered stick means "hold altitude" only if the firmware actually
+  // granted an assisted mode. If it is still flying Stabilize, that same
+  // centered stick is a direct thrust command of roughly hover.
+  @Published var activeFlightMode: FlightMode = .stabilize
+
+  func setRequestedFlightMode(_ mode: FlightMode) {
+    requestedFlightMode = mode
+    writeRequestedFlightMode()
+  }
+
+  func writeRequestedFlightMode() {
+    guard let characteristic = flightModeCharacteristic, let device = device else {
+      return
+    }
+    var byte = requestedFlightMode.rawValue
+    device.writeValue(Data(bytes: &byte, count: 1), for: characteristic, type: .withoutResponse)
+    print("Wrote requested flight mode: \(requestedFlightMode.rawValue)")
   }
 
   // Polls RSSI (didReadRSSI only fires per explicit readRSSI() call) and
@@ -347,6 +385,12 @@ class BLEController : NSObject, CBCentralManagerDelegate, CBPeripheralDelegate, 
         writeCurrentTime()
       } else if characteristic.uuid.uuidString.lowercased() == BLEController.l2capPSMCharacteristicUUID.lowercased() {
         l2capPSMCharacteristic = characteristic
+      } else if characteristic.uuid.uuidString.lowercased() == BLEController.flightModeCharacteristicUUID.lowercased() {
+        flightModeCharacteristic = characteristic
+        device?.setNotifyValue(true, for: characteristic)
+        // Re-assert the requested mode on (re)connect so a drone reboot
+        // doesn't silently leave the app and firmware out of sync
+        writeRequestedFlightMode()
       }
     }
     

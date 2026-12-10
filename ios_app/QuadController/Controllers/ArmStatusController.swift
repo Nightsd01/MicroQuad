@@ -29,6 +29,11 @@ public class ArmStatusController: ObservableObject, ArmStatusListener {
     armed = !armed
     if (sendUpdateToQuadcopter) {
       bleController.updateArmStatus(armed: armed)
+    } else {
+      // Firmware-initiated change (e.g. auto-disarm after the mag-motor
+      // calibration): sync the controller's tracked state, otherwise its
+      // `armed != armStatus` guard silently drops the next arm write
+      bleController?.armStatus = armed
     }
   }
   

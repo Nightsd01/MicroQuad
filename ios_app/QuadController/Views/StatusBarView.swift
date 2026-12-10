@@ -129,6 +129,35 @@ struct StatusBarView: View {
     }
   }
 
+  // Active flight mode + GPS estimate health (from FlightModeStatus telemetry)
+  @ViewBuilder
+  private var flightModeSection: some View {
+    if let fm = status.flightModeStatus {
+      if fm.requestedMode != fm.activeMode {
+        // Requested but not granted (unhealthy or still engaging). The
+        // firmware degrades one step at a time, so show what we actually got.
+        Text("\(fm.activeMode.shortDisplayName)→\(fm.requestedMode.shortDisplayName)")
+          .bold()
+          .foregroundColor(.orange)
+      } else if fm.activeMode == .stabilize {
+        Text(fm.activeMode.shortDisplayName)
+          .foregroundColor(.secondary)
+      } else {
+        Text(fm.activeMode.shortDisplayName)
+          .bold()
+          .foregroundColor(.green)
+      }
+      if fm.estimateHealthy, let est = status.horizontalEstimate {
+        Text(String(format: "±%.1fm", est.posStd))
+          .font(.caption)
+          .foregroundColor(.secondary)
+      }
+    } else {
+      Text("STAB")
+        .foregroundColor(.secondary)
+    }
+  }
+
   // QEPO assist status: green check only when the drone's GPS module
   // acknowledged every uploaded record (firmware-confirmed via telemetry)
   @ViewBuilder
@@ -160,6 +189,8 @@ struct StatusBarView: View {
   var body: some View {
     HStack(spacing: 0) {
       connectionSection
+      sectionDivider
+      flightModeSection
       sectionDivider
       satelliteSection
       sectionDivider

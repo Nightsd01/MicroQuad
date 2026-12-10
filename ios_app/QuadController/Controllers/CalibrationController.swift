@@ -51,6 +51,22 @@ class CalibrationController : ObservableObject, BLESensorCalibrationDelegate {
           break
         case .Complete, .Failed:
           self.currentAlert = AlertData(title: title, buttons: [AlertButton(text: "Done", action: {})])
+        case .NotArmed:
+          self.currentAlert = AlertData(title: title, buttons: [
+            AlertButton(text: "Arm & Proceed", action: { [weak self] in
+              guard let self = self, let controller = self.bleController else {
+                return
+              }
+              // Both writes are handled in order on the firmware's BLE task,
+              // so the calibration start sees the quad armed
+              controller.updateArmStatus(armed: true)
+              controller.sendCalibrationUpdate(forSensorType: self.calibrationSensorType, response: .Start)
+            }),
+            // No BLE response on cancel: the firmware isn't waiting on one,
+            // and its mag-motor handler restarts the calibration for ANY
+            // response it receives
+            AlertButton(text: "Cancel", action: {})
+          ])
         default:
           fatalError("Received unacceptable CalibrationRequest case")
     }
@@ -86,6 +102,9 @@ class CalibrationController : ObservableObject, BLESensorCalibrationDelegate {
         break
       case .Failed:
         alert = "Calibration failed"
+        break
+      case .NotArmed:
+        alert = "Not armed - this calibration will spin all motors. Secure the quad, then proceed"
         break
       default:
         fatalError("Received unacceptable CalibrationRequest case")

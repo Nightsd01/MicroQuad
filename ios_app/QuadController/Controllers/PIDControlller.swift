@@ -22,7 +22,16 @@ struct PIDGains : Codable {
 struct PIDsContainer : Codable {
   var angleValues : PIDGains
   var rateValues : PIDGains
+  // Stabilize's throttle loop. Its setpoint is in raw stick counts rather than
+  // m/s, so it lives on a different error scale than altitudeRateGains.
   var verticalGains : PIDValues
+  // GPS-mode outer loops (velocity PI -> accel, position P -> velocity)
+  var horizontalVelocityGains : PIDValues
+  var positionGains : PIDValues
+  // Assisted-mode vertical loops (Alt-Hold + GPS): climb-rate PID (m/s error
+  // -> throttle counts, 0-255 scale) and altitude PID (m error -> m/s)
+  var altitudeRateGains : PIDValues
+  var altitudeGains : PIDValues
 }
 
 fileprivate struct PIDUpdateParams {
@@ -93,6 +102,26 @@ public class PIDController: ObservableObject {
         proportional: 8.0,
         integral: 0.1,
         derivative: 2.0
+      ),
+      horizontalVelocityGains: PIDValues(
+        proportional: 1.5,
+        integral: 0.4,
+        derivative: 0.05
+      ),
+      positionGains: PIDValues(
+        proportional: 0.9,
+        integral: 0.0,
+        derivative: 0.0
+      ),
+      altitudeRateGains: PIDValues(
+        proportional: 20.0,
+        integral: 10.0,
+        derivative: 0.0
+      ),
+      altitudeGains: PIDValues(
+        proportional: 1.0,
+        integral: 0.0,
+        derivative: 0.0
       )
     )
   }
@@ -112,6 +141,18 @@ public class PIDController: ObservableObject {
         break
       case .VerticalVelocity:
         controller.updatePIDValues(axis: axis, type: type, values: &self.gains.verticalGains)
+        break
+      case .HorizontalVelocity:
+        controller.updatePIDValues(axis: axis, type: type, values: &self.gains.horizontalVelocityGains)
+        break
+      case .Position:
+        controller.updatePIDValues(axis: axis, type: type, values: &self.gains.positionGains)
+        break
+      case .AltitudeRate:
+        controller.updatePIDValues(axis: axis, type: type, values: &self.gains.altitudeRateGains)
+        break
+      case .AltitudePosition:
+        controller.updatePIDValues(axis: axis, type: type, values: &self.gains.altitudeGains)
         break
       default:
         fatalError("Invalid PID type \(type)")
@@ -139,6 +180,18 @@ public class PIDController: ObservableObject {
     switch (type) {
     case .VerticalVelocity:
       gains.verticalGains = newValues
+      break
+    case .HorizontalVelocity:
+      gains.horizontalVelocityGains = newValues
+      break
+    case .Position:
+      gains.positionGains = newValues
+      break
+    case .AltitudeRate:
+      gains.altitudeRateGains = newValues
+      break
+    case .AltitudePosition:
+      gains.altitudeGains = newValues
       break
     default:
       fatalError("Invalid PID type \(type) - use updatePids() instead")
