@@ -12,6 +12,8 @@
 // NimBLE includes from esp-nimble-cpp component
 #include <NimBLEDevice.h>
 
+#include <FlightMode.h>
+
 #include "CalibrationEvent.h"
 #include "CrossPlatformEnum.h"
 #include "IMU.h"
@@ -31,6 +33,7 @@ class PIDPreferences;
 #define DEBUG_CHARACTERISTIC_UUID "f0a0afee-0983-4691-adc5-02ee803f5418"
 #define PID_CONSTANTS_CHARACTERISTIC_UUID "58471750-7394-4659-bc69-09331eed05a3"
 #define LARGE_DATA_CHARACTERISTIC_UUID "6c6892bc-7ade-4721-bc33-f71c245bb24a"
+#define FLIGHT_MODE_CHARACTERISTIC_UUID "7d1a44a6-2c33-4a4f-8f6b-1c9d3a2e5b70"
 
 // Current Time Service (CTS)
 #define CTS_SERVICE_UUID (uint16_t)0x1805
@@ -91,6 +94,11 @@ class BLEController : public NimBLEServerCallbacks, public NimBLECharacteristicC
   void setTelemetryTransmissionCompleteHandler(std::function<void()> telemetryTransmissionCompleteHandler);
   void setPIDConstantsUpdateHandler(
       std::function<void(ControlAxis, PIDType, gains_t)> pidConstantsUpdateHandler);  // axis, angle + rate PIDs
+  void setFlightModeUpdateHandler(std::function<void(FlightMode)> flightModeUpdateHandler);
+
+  // Echo the ACTIVE mode back to the app (it may differ from the requested
+  // mode when health forces Stabilize)
+  void notifyActiveFlightMode(FlightMode mode);
 
   // Override methods from NimBLEServerCallbacks
   void onConnect(NimBLEServer *pServer, NimBLEConnInfo &connInfo) override;
@@ -126,6 +134,7 @@ class BLEController : public NimBLEServerCallbacks, public NimBLECharacteristicC
   NimBLECharacteristic *_pidConstantsCharacteristic;
   NimBLECharacteristic *_currentTimeCharacteristic;
   NimBLECharacteristic *_largeDataCharacteristic;
+  NimBLECharacteristic *_flightModeCharacteristic;
 
   std::function<void(controls_update_t)> _controlsUpdateHandler;
   std::function<void(double)> _timeUpdateHandler;
@@ -137,6 +146,7 @@ class BLEController : public NimBLEServerCallbacks, public NimBLECharacteristicC
   std::function<void(debug_recording_update_t)> _debugDataUpdateHandler;
   std::function<void()> _telemetryTransmissionCompleteHandler;
   std::function<void(ControlAxis, PIDType, gains_t)> _pidConstantsUpdateHandler;
+  std::function<void(FlightMode)> _flightModeUpdateHandler;
 
   uint8_t *_debugData;
   size_t _debugDataSize;

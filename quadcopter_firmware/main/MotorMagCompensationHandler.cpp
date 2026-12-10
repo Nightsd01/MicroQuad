@@ -1,5 +1,7 @@
 #include "MotorMagCompensationHandler.h"
 
+#include <Logger.h>
+
 #include "PersistentKeysCommon.h"
 
 #ifndef MATLAB_SIM
@@ -75,21 +77,24 @@ MotorMagCompensationHandler::MotorMagCompensationHandler(PersistentKeyValueStore
       _inSpinUp(false),
       _calibrationData()  // Default initialize array (zeroes it out)
 {
+  // A table recorded under a different measurement space (or by firmware
+  // that predates the version marker) must not be applied
+  const std::string versionKey = _getVersionKey();
+  const bool versionOk =
+      _kvStore->hasValueForKey(versionKey) && _kvStore->getValue<int>(versionKey) == MAG_COMP_DATA_VERSION;
+
   // Load calibration data (X, Y, Z offsets) for each step
+  int recordsLoaded = 0;
   for (int step = 0; step < CALIBRATION_MOTOR_STEPS; ++step) {
     std::string key = _getKey(step);
     if (!_kvStore->hasValueForKey(key)) {
-      // Data missing for this step, calibration is invalid
-      isCalibrated = false;
-      return;  // Stop loading
+      break;  // Data missing for this step, calibration is invalid
     }
 
     // Expecting vector of [x_offset, y_offset, z_offset]
     std::vector<float> xyzOffsets = _kvStore->getValue<float>(key, 3 /* expected length */);
     if (xyzOffsets.size() != 3) {
-      // Data corrupted or wrong format
-      isCalibrated = false;
-      return;  // Stop loading
+      break;  // Data corrupted or wrong format
     }
 
     // Store the loaded offsets
@@ -99,16 +104,37 @@ MotorMagCompensationHandler::MotorMagCompensationHandler(PersistentKeyValueStore
         .z = xyzOffsets[2],
         .heading = 0.0f  // Placeholder, calculated dynamically if needed from meanMag
     };
+    recordsLoaded++;
   }
 
-  // If loop completed without returning, all data was loaded successfully
-  isCalibrated = true;
+  isCalibrated = versionOk && (recordsLoaded == CALIBRATION_MOTOR_STEPS);
+  // The load is otherwise silent - always report whether compensation will run
+  LOG_INFO(
+      "Motor-mag compensation: %d/%d step records in NVS, space version %s -> compensation %s",
+      recordsLoaded,
+      CALIBRATION_MOTOR_STEPS,
+      versionOk ? "current" : "missing/stale",
+      isCalibrated ? "ACTIVE (applies while armed)" : "INACTIVE (run Calibrate Mag-Motor)");
 }
 
 std::string MotorMagCompensationHandler::_getKey(int step)
 {
   // Assumes PersistentKeysCommon::MAG_COMPENSATION_OFFSET_PREFIX is defined
   return PersistentKeysCommon::MAG_COMPENSATION_OFFSET_PREFIX + "s" + std::to_string(step);
+}
+
+std::string MotorMagCompensationHandler::_getVersionKey(void)
+{
+  return PersistentKeysCommon::MAG_COMPENSATION_OFFSET_PREFIX + "ver";
+}
+
+void MotorMagCompensationHandler::invalidateCalibration(void)
+{
+  isCalibrated = false;
+  _kvStore->removeValueForKey(_getVersionKey());
+  for (int step = 0; step < CALIBRATION_MOTOR_STEPS; ++step) {
+    _kvStore->removeValueForKey(_getKey(step));
+  }
 }
 
 void MotorMagCompensationHandler::beginCalibration(
@@ -324,6 +350,9 @@ void MotorMagCompensationHandler::_completeCalibration()
     // Store the compensation values
     _kvStore->setValue(key, record);
   }
+  // Stamp the measurement-space version last, so a reboot mid-save can't
+  // leave a valid marker over a partial table
+  _kvStore->setValue(_getVersionKey(), (int)MAG_COMP_DATA_VERSION);
 
   // Update calibration status based on whether saving was successful
   isCalibrated = saveSuccess;

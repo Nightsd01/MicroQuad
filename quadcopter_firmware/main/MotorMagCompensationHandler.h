@@ -23,6 +23,14 @@ class PersistentKeyValueStore;
 #define CALIBRATION_STEP_TIME_MS 1000
 #define SPINUP_MS 200  // warm‑up time
 
+// Stamped alongside the stored table; a table recorded under a different
+// version is ignored at load. Bump this whenever the measurement space
+// changes. Version 2 = offsets measured on soft/hard-iron-CORRECTED values
+// (the same values applyMagneticMotorCompensation corrects). Tables from
+// before this marker existed were measured on raw sensor values and are
+// invalid against the corrected pipeline.
+#define MAG_COMP_DATA_VERSION 2
+
 // Helper struct to accumulate magnetometer readings during calibration steps
 struct MagSum
 {
@@ -85,9 +93,19 @@ class MotorMagCompensationHandler
   /**
    * @brief Processes a single magnetometer reading during the calibration phase.
    * This should be called repeatedly with new sensor data while isCalibrating is true.
-   * @param mag The latest magnetometer reading (raw).
+   * @param mag The latest magnetometer reading, at the SAME processing stage
+   * that applyMagneticMotorCompensation later corrects (i.e. after the
+   * soft/hard-iron correction, when one is active). Offsets measured in one
+   * space and subtracted in another are wrong by the soft-iron transform.
    */
   void updateMagValue(const mag_update_t &mag);
+
+  /**
+   * @brief Drops the stored table and marks the handler uncalibrated. Call
+   * when the soft/hard-iron compass calibration is re-run: the table was
+   * measured through the old correction and no longer matches.
+   */
+  void invalidateCalibration(void);
 
   /**
    * @brief Applies the stored magnetic compensation based on current motor throttles.
@@ -124,6 +142,11 @@ class MotorMagCompensationHandler
    * @return std::string The key for the persistent store.
    */
   std::string _getKey(int step);
+
+  /**
+   * @brief Key holding the MAG_COMP_DATA_VERSION marker for the stored table.
+   */
+  std::string _getVersionKey(void);
 
   // Static helper functions (can be moved outside class if preferred)
   static float mapRange(float value, float inMin, float inMax, float outMin, float outMax);

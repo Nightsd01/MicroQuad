@@ -919,13 +919,10 @@ void GPSService::_sendInitCommands()
   // Fields: GLL,RMC,VTG,GGA,GSA,GSV,GRS,GST,Reserved(9),ZDA,MCHN
   sendCfg("$PMTK314,0,1,0,1,0,5,0,0,0,0,0,0,0,0,0,0,0,0,0", true, 3000);
 
-  // 1 Hz navigation & NMEA rate (match both)
-  sendCfg("$PMTK300,1000,0,0,0,0", true, 2000);  // fix interval 1000 ms
-  sendCfg("$PMTK220,1000", true, 2000);          // NMEA interval 1000 ms
-
-  // For future EKF velocity fusion at 10 Hz (needs 115200 baud):
-  // sendCfg("$PMTK300,100,0,0,0,0", true, 2000);
-  // sendCfg("$PMTK220,100", true, 2000);
+  // 10 Hz navigation & NMEA rate for EKF position/velocity fusion (fits
+  // comfortably at 115200 baud with the RMC+GGA-only sentence set above)
+  sendCfg("$PMTK300,100,0,0,0,0", true, 2000);  // fix interval 100 ms
+  sendCfg("$PMTK220,100", true, 2000);          // NMEA interval 100 ms
 
   LOG_INFO("GPS initialization commands queued");
 }
@@ -936,6 +933,11 @@ void GPSService::_processGPSData()
 
   // Get system timestamp
   fix.timestamp_ms = millis();
+
+  // Capture the per-sentence commit flags BEFORE any value reads below -
+  // TinyGPS++ clears `updated` on value access (lat()/mps()/deg()/...)
+  fix.location_updated = _gps.location.isUpdated();
+  fix.velocity_updated = _gps.speed.isUpdated() && _gps.course.isUpdated();
 
   // Extract position data (keep full double precision - float truncates
   // lat/lon to roughly meter level)

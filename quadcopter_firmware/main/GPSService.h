@@ -22,6 +22,13 @@ struct gps_fix_info_t
   uint8_t fix_quality;  // 0=no fix, 1=GPS fix, 2=DGPS fix
   bool position_valid;
   uint32_t timestamp_ms;  // millis() when fix was obtained
+  // Which fields this NMEA sentence actually committed. RMC and GGA BOTH fire
+  // the callback each fix epoch - fusing position on every callback would
+  // double-count the same measurement. velocity_updated marks the RMC commit
+  // (position + speed + course arrive atomically there): stage EKF fusion
+  // samples only from those.
+  bool location_updated;
+  bool velocity_updated;
 };
 
 // Telemetry event structure (subset for BLE transmission)

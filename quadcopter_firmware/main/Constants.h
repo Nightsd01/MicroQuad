@@ -62,3 +62,26 @@ const gpio_num_t MOTOR_TELEM_PINS[NUM_MOTORS] = {GPIO_NUM_34, GPIO_NUM_33, GPIO_
 #define STANDARD_GRAVITY 9.81f  // or 9.80665f for higher precision
 
 #define MAGNETIC_REFERENCE_VECTOR {{0.446f}, {0.116f}, {0.887f}}  // adjust for location, this is for Foster City, CA
+
+// --- EKF world frame <-> GPS true-north alignment ---------------------------
+// The EKF's world frame is defined by the magnetometer yaw update (via
+// MAGNETIC_REFERENCE_VECTOR) and the IMU mounting - its relationship to true
+// north/east is NOT knowable from code alone (the raw mag is fused without the
+// 45-degree board rotation, and the frame handedness depends on physical chip
+// orientation). All GPS measurements are rotated into the world frame by
+//   C = [[cos B, sin B], [-s*sin B, s*cos B]]   (s = -1 if mirrored)
+// before fusion.
+//
+// Bench calibration procedure (repeat if IMU mounting or mag cal changes):
+//   1. Outdoors, motors off, mag calibrated. Point the NOSE (the direction the
+//      drone translates under forward/positive pitch stick) at TRUE north
+//      (phone compass corrected for declination, or a known landmark line).
+//      Record EKF yaw from serial/telemetry: psi_N.
+//   2. Point the nose at TRUE east. Record psi_E.
+//   3. If wrap(psi_E - psi_N) is approximately +90 deg -> MIRRORED = false;
+//      if approximately -90 deg -> MIRRORED = true.
+//   4. OFFSET_DEG = -s * psi_N  (s = +1 normal, -1 mirrored).
+// Validation: walk the powered drone ~20m due north -> pn must increase ~20m
+// while pe stays ~0; repeat due east -> pe +20m.
+#define WORLD_FRAME_YAW_OFFSET_DEG 0.0f  // "B" above - SET VIA CALIBRATION
+#define WORLD_FRAME_MIRRORED false       // "s = -1" above - SET VIA CALIBRATION

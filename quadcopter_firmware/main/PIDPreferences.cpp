@@ -36,10 +36,44 @@ static quadcopter_config_t _defaultGains = {
           .kP = 4.0f,
           .kI = 0.02f,
           .kD = 0.01f}},
-    .verticalVelocityGains = {
+    .verticalVelocityGains =
+        {
                      .kP = 8.0f,
                      .kI = 0.10f,
                      .kD = 2.0f,
+                     },
+ // GPS-mode outer loops (velocity PI -> m/s^2, position P -> m/s)
+    .horizontalVelocityGains =
+        {
+                     .kP = 1.5f,
+                     .kI = 0.4f,
+                     .kD = 0.05f,
+                     },
+    .positionGains =
+        {
+                     .kP = 0.9f,
+                     .kI = 0.0f,
+                     .kD = 0.0f,
+                     },
+ // Assisted-mode vertical loops (Alt-Hold + GPS).
+  // altitudeRate: m/s error -> throttle counts on the 0-255 scale, so kP is
+  // "throttle counts per m/s of climb-rate error" and hover sits near 93.
+  // kP=20 is roughly right on physics: thrust ~ throttle^2, so +9 counts off a
+  // 93 hover is ~2 m/s^2, which arrests a 0.5 m/s sink in a quarter second.
+  // kD is deliberately ZERO - this is already a velocity loop, so a derivative
+  // term differentiates to acceleration and mostly amplifies airframe
+  // vibration straight into the motors.
+  // altitude: m error -> m/s climb command, clamped to MAX_CLIMB_RATE_M_S.
+    .altitudeRateGains =
+        {
+                     .kP = 20.0f,
+                     .kI = 10.0f,
+                     .kD = 0.0f,
+                     },
+    .altitudeGains = {
+                     .kP = 1.0f,
+                     .kI = 0.0f,
+                     .kD = 0.0f,
                      }
 };
 
@@ -63,6 +97,10 @@ const std::string _getAxisKey(ControlAxis axis)
       return PersistentKeysCommon::PID_CONSTANTS_PREFIX + "ROLL";
     case ControlAxis::Vertical:
       return PersistentKeysCommon::PID_CONSTANTS_PREFIX + "VERT";
+    case ControlAxis::Horizontal:
+      return PersistentKeysCommon::PID_CONSTANTS_PREFIX + "HORIZ";
+    case ControlAxis::Altitude:
+      return PersistentKeysCommon::PID_CONSTANTS_PREFIX + "ALT";
     default:
       LOG_ERROR("Invalid axis\n");
       abort();
@@ -82,8 +120,43 @@ void PIDPreferences::_updateGains(ControlAxis axis, PIDType type, gains_t gains)
     case PIDType::VerticalVelocity:
       this->gains.verticalVelocityGains = gains;
       break;
+    case PIDType::HorizontalVelocity:
+      this->gains.horizontalVelocityGains = gains;
+      break;
+    case PIDType::Position:
+      this->gains.positionGains = gains;
+      break;
+    case PIDType::AltitudeRate:
+      this->gains.altitudeRateGains = gains;
+      break;
+    case PIDType::AltitudePosition:
+      this->gains.altitudeGains = gains;
+      break;
   }
-  if (axis != ControlAxis::Vertical) {
+  if (axis == ControlAxis::Altitude) {
+    // Both assisted vertical loops persist under one key: rate P,I,D +
+    // altitude P,I,D
+    std::vector<float> newGains = {
+        (float)this->gains.altitudeRateGains.kP,
+        (float)this->gains.altitudeRateGains.kI,
+        (float)this->gains.altitudeRateGains.kD,
+        (float)this->gains.altitudeGains.kP,
+        (float)this->gains.altitudeGains.kI,
+        (float)this->gains.altitudeGains.kD,
+    };
+    _kvStore->setValue(_getAxisKey(axis), newGains);
+  } else if (axis == ControlAxis::Horizontal) {
+    // Both horizontal loops persist under one key: velocity P,I,D + position P,I,D
+    std::vector<float> newGains = {
+        (float)this->gains.horizontalVelocityGains.kP,
+        (float)this->gains.horizontalVelocityGains.kI,
+        (float)this->gains.horizontalVelocityGains.kD,
+        (float)this->gains.positionGains.kP,
+        (float)this->gains.positionGains.kI,
+        (float)this->gains.positionGains.kD,
+    };
+    _kvStore->setValue(_getAxisKey(axis), newGains);
+  } else if (axis != ControlAxis::Vertical) {
     std::vector<float> newGains = {
         (float)this->gains.angleGains[(int)axis].kP,
         (float)this->gains.angleGains[(int)axis].kI,
@@ -192,6 +265,41 @@ quadcopter_config_t PIDPreferences::_initializeGains()
     // No action needed, config already holds defaults for Vertical
   }
 
+  // --- Try to load Horizontal (GPS-mode outer loop) gains ---
+  const std::string horizKey = _getAxisKey(ControlAxis::Horizontal);
+  if (_kvStore->hasValueForKey(horizKey)) {
+    const std::vector<float> horizGains =
+        _kvStore->getValue<float>(horizKey, 6);  // velocity P,I,D + position P,I,D
+    if (horizGains.size() == 6) {
+      config.horizontalVelocityGains = {.kP = horizGains[0], .kI = horizGains[1], .kD = horizGains[2]};
+      config.positionGains = {.kP = horizGains[3], .kI = horizGains[4], .kD = horizGains[5]};
+      LOG_INFO("Loaded custom Horizontal PID gains from KV store.");
+    } else {
+      LOG_ERROR(
+          "Invalid Horizontal PID gains found in KV store (size %zu, expected 6), using defaults for Horizontal.",
+          horizGains.size());
+    }
+  } else {
+    LOG_WARN("No Horizontal PID gains found in KV store, using defaults for Horizontal.");
+  }
+
+  // --- Try to load Altitude (Alt-Hold / GPS vertical loop) gains ---
+  const std::string altKey = _getAxisKey(ControlAxis::Altitude);
+  if (_kvStore->hasValueForKey(altKey)) {
+    const std::vector<float> altGains = _kvStore->getValue<float>(altKey, 6);  // rate P,I,D + altitude P,I,D
+    if (altGains.size() == 6) {
+      config.altitudeRateGains = {.kP = altGains[0], .kI = altGains[1], .kD = altGains[2]};
+      config.altitudeGains = {.kP = altGains[3], .kI = altGains[4], .kD = altGains[5]};
+      LOG_INFO("Loaded custom Altitude PID gains from KV store.");
+    } else {
+      LOG_ERROR(
+          "Invalid Altitude PID gains found in KV store (size %zu, expected 6), using defaults for Altitude.",
+          altGains.size());
+    }
+  } else {
+    LOG_WARN("No Altitude PID gains found in KV store, using defaults for Altitude.");
+  }
+
   // Return the config, which contains defaults potentially overwritten by loaded values
   return config;
 }
@@ -202,10 +310,14 @@ std::vector<uint8_t> PIDPreferences::serializeGains() const
   // - angleGains: yaw(P,I,D), pitch(P,I,D), roll(P,I,D) = 9 floats
   // - rateGains: yaw(P,I,D), pitch(P,I,D), roll(P,I,D) = 9 floats
   // - verticalVelocityGains: (P,I,D) = 3 floats
-  // Total: 21 floats = 84 bytes
+  // - horizontalVelocityGains: (P,I,D) = 3 floats
+  // - positionGains: (P,I,D) = 3 floats
+  // - altitudeRateGains: (P,I,D) = 3 floats
+  // - altitudeGains: (P,I,D) = 3 floats
+  // Total: 33 floats = 132 bytes (iOS deserializer must match)
 
   std::vector<uint8_t> data;
-  data.reserve(21 * sizeof(float));
+  data.reserve(33 * sizeof(float));
 
   // Helper lambda to append a float as bytes
   auto appendFloat = [&data](float value) {
@@ -231,6 +343,22 @@ std::vector<uint8_t> PIDPreferences::serializeGains() const
   appendFloat(gains.verticalVelocityGains.kP);
   appendFloat(gains.verticalVelocityGains.kI);
   appendFloat(gains.verticalVelocityGains.kD);
+
+  // Serialize the GPS-mode outer loop gains
+  appendFloat(gains.horizontalVelocityGains.kP);
+  appendFloat(gains.horizontalVelocityGains.kI);
+  appendFloat(gains.horizontalVelocityGains.kD);
+  appendFloat(gains.positionGains.kP);
+  appendFloat(gains.positionGains.kI);
+  appendFloat(gains.positionGains.kD);
+
+  // Serialize the assisted-mode vertical loops (Alt-Hold + GPS)
+  appendFloat(gains.altitudeRateGains.kP);
+  appendFloat(gains.altitudeRateGains.kI);
+  appendFloat(gains.altitudeRateGains.kD);
+  appendFloat(gains.altitudeGains.kP);
+  appendFloat(gains.altitudeGains.kI);
+  appendFloat(gains.altitudeGains.kD);
 
   return data;
 }

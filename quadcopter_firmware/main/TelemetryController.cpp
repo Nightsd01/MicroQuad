@@ -118,25 +118,54 @@ void TelemetryController::loopHandler(void)
     return;
   }
 
-  // Serialize all events into a single buffer: [event,u16 size,bytes] x N
+  // Serialize the pending events into a single buffer: [event,u16 size,bytes] x N
+  //
+  // The batch has to fit, together with the blob header, in ONE L2CAP SDU. A
+  // larger blob is sent as two SDUs; if the first one stalls on flow control,
+  // the rest waits in the handler's TX queue and is sent from the NimBLE host
+  // task when the stall clears - while this task may already be queueing the
+  // next batch into the same, unlocked, queue. Events that do not fit stay in
+  // the map and go out in the next slot (30 ms later). That batch starts with
+  // the first event left out of this one, so no event can be starved.
+  const size_t maxBatchBytes = l2cap->maxSingleSduPayloadBytes();
+
   std::vector<uint8_t> buffer;
   buffer.reserve(256);
+  std::vector<TelemetryEvent> batched;
+  batched.reserve(_eventMap.size());
+  bool deferredAny = false;
+  TelemetryEvent firstDeferred = _resumeEvent;
 
-  for (auto &kv : _eventMap) {
-    const TelemetryEvent evType = kv.first;
-    const _telem_event_t &ev = kv.second;
+  const auto appendIfItFits = [&](TelemetryEvent evType, const _telem_event_t &ev) {
+    // Size (little-endian 16-bit). Clamp to 65535 if larger.
+    const uint16_t sz = static_cast<uint16_t>(ev.size > 0xFFFF ? 0xFFFF : ev.size);
+
+    // (an event too large for any batch still goes out, alone, as it always has)
+    if (!buffer.empty() && buffer.size() + 3 + (size_t)sz > maxBatchBytes) {
+      if (!deferredAny) {
+        deferredAny = true;
+        firstDeferred = evType;
+      }
+      return;
+    }
 
     // Event id
     buffer.push_back(static_cast<uint8_t>(evType));
-
-    // Size (little-endian 16-bit). Clamp to 65535 if larger.
-    uint16_t sz = static_cast<uint16_t>(ev.size > 0xFFFF ? 0xFFFF : ev.size);
     buffer.push_back(static_cast<uint8_t>(sz & 0xFF));
     buffer.push_back(static_cast<uint8_t>((sz >> 8) & 0xFF));
 
     // Data
-    uint8_t *bytes = static_cast<uint8_t *>(ev.data);
+    const uint8_t *bytes = static_cast<const uint8_t *>(ev.data);
     buffer.insert(buffer.end(), bytes, bytes + sz);
+    batched.push_back(evType);
+  };
+
+  const auto resume = _eventMap.lower_bound(_resumeEvent);
+  for (auto it = resume; it != _eventMap.end(); ++it) {
+    appendIfItFits(it->first, it->second);
+  }
+  for (auto it = _eventMap.begin(); it != resume; ++it) {
+    appendIfItFits(it->first, it->second);
   }
 
   // Send as a single L2CAP CoC transaction with TelemetryData type
@@ -151,18 +180,24 @@ void TelemetryController::loopHandler(void)
         }
       }
       _eventMap.clear();
+      _resumeEvent = static_cast<TelemetryEvent>(0);
       _lastTransmissionMillis = millis();
       return;
     }
   }
 
-  // Free stored entries and clear the map
-  for (auto &kv : _eventMap) {
-    if (kv.second.data) {
-      free(kv.second.data);
+  // Free and remove the entries that were sent; the rest wait for the next slot
+  for (const TelemetryEvent evType : batched) {
+    auto it = _eventMap.find(evType);
+    if (it == _eventMap.end()) {
+      continue;
     }
+    if (it->second.data) {
+      free(it->second.data);
+    }
+    _eventMap.erase(it);
   }
-  _eventMap.clear();
+  _resumeEvent = deferredAny ? firstDeferred : static_cast<TelemetryEvent>(0);
   _lastTransmissionMillis = millis();
 }
 

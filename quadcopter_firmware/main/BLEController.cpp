@@ -148,6 +148,18 @@ void BLEController::beginBluetooth(void)
       NIMBLE_PROPERTY::READ | NIMBLE_PROPERTY::WRITE | NIMBLE_PROPERTY::NOTIFY);
   _currentTimeCharacteristic->setCallbacks(this);
 
+  // Flight mode characteristic: app writes the requested FlightMode byte;
+  // firmware notifies the ACTIVE mode (may differ when health forces
+  // Stabilize)
+  _flightModeCharacteristic = _service->createCharacteristic(
+      FLIGHT_MODE_CHARACTERISTIC_UUID,
+      NIMBLE_PROPERTY::READ | NIMBLE_PROPERTY::NOTIFY | NIMBLE_PROPERTY::WRITE_NR);
+  _flightModeCharacteristic->setCallbacks(this);
+  {
+    uint8_t initialMode = (uint8_t)FlightModeStabilize;
+    _flightModeCharacteristic->setValue(&initialMode, 1);
+  }
+
   // Large Data Transfer Characteristic (also used for PSM advertisement)
   _largeDataCharacteristic = _service->createCharacteristic(
       LARGE_DATA_CHARACTERISTIC_UUID,
@@ -363,6 +375,17 @@ void BLEController::onWrite(NimBLECharacteristic *characteristic, NimBLEConnInfo
     LOG_INFO_ASYNC_ON_MAIN("SET RESET FLAG");
     if (_resetStatusUpdateHandler) {
       _resetStatusUpdateHandler();
+    }
+  } else if (characteristic->getUUID().equals(NimBLEUUID(FLIGHT_MODE_CHARACTERISTIC_UUID))) {
+    NimBLEAttValue value = characteristic->getValue();
+    if (value.length() > 0 && value[0] <= (uint8_t)FLIGHT_MODE_MAX_VALUE) {
+      FlightMode requested = (FlightMode)value[0];
+      LOG_INFO_ASYNC_ON_MAIN("Flight mode requested: %d", (int)requested);
+      if (_flightModeUpdateHandler) {
+        _flightModeUpdateHandler(requested);
+      }
+    } else {
+      LOG_ERROR_ASYNC_ON_MAIN("Invalid flight mode write");
     }
   } else if (characteristic->getUUID().equals(NimBLEUUID(MOTOR_DEBUG_CHARACTERISTIC_UUID))) {
     std::string value = characteristic->getValue();
@@ -604,6 +627,23 @@ void BLEController::setArmStatusUpdateHandler(std::function<void(bool)> armStatu
 void BLEController::setResetStatusUpdateHandler(std::function<void(void)> resetHandler)
 {
   _resetStatusUpdateHandler = resetHandler;
+}
+
+void BLEController::setFlightModeUpdateHandler(std::function<void(FlightMode)> flightModeUpdateHandler)
+{
+  _flightModeUpdateHandler = flightModeUpdateHandler;
+}
+
+void BLEController::notifyActiveFlightMode(FlightMode mode)
+{
+  if (_flightModeCharacteristic == NULL) {
+    return;
+  }
+  uint8_t value = (uint8_t)mode;
+  _flightModeCharacteristic->setValue(&value, 1);
+  if (isConnected) {
+    _flightModeCharacteristic->notify();
+  }
 }
 
 void BLEController::setMotorDebugEnabledUpdateHandler(std::function<void(bool)> motorDebugEnabledUpdateHandler)

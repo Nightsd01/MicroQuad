@@ -54,6 +54,17 @@ class BLEControllerLargeDataTransmissionHandler
   bool sendData(BLELargeDataBlobType type, const uint8_t* data, size_t length);
   bool isReadyToSend() const { return _channel != nullptr && !_txBusy; }
 
+  // Largest blob payload that still goes out as ONE L2CAP SDU together with
+  // the blob header. A blob that needs a second SDU can leave bytes in the TX
+  // queue across a flow-control stall; those are then sent from the NimBLE
+  // host task (TX_UNSTALLED) while the sender's own task may already be
+  // queueing its next blob - and the queue is not locked. A periodic sender
+  // should therefore keep each blob within this size.
+  size_t maxSingleSduPayloadBytes() const
+  {
+    return _mtu > sizeof(BLELargeDataBlobHeader) ? (size_t)_mtu - sizeof(BLELargeDataBlobHeader) : 0;
+  }
+
   // Get statistics
   size_t getBytesReceived() const { return _totalBytesReceived; }
   size_t getBytesSent() const { return _totalBytesSent; }

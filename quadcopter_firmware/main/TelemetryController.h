@@ -19,6 +19,8 @@ struct _telem_event_t
 // start dropping them and will log errors
 #define MIN_TRANSMISSION_WINDOW_MILLIS 30
 
+// (Not used any more: the payload limit of the notification transport this
+// controller had before it sent batches over L2CAP. See updateTelemetryEvent.)
 #define MAX_TELEM_PACKET_SIZE 19
 
 // How many telemetry events can trigger a warning
@@ -34,7 +36,11 @@ class TelemetryController
  public:
   TelemetryController(BLEController *controller);
 
-  // Data must be <= MAX_TELEM_PACKET_SIZE bytes in size
+  // Stores a copy of the payload as the latest value of this event; it goes
+  // out with the next batch (see loopHandler). A payload has to fit, with 3
+  // bytes of framing, into one L2CAP SDU
+  // (BLEControllerLargeDataTransmissionHandler::maxSingleSduPayloadBytes) to
+  // be batched with other events; a larger one is still sent, alone.
   void updateTelemetryEvent(TelemetryEvent event, void *data, size_t size);
 
   void loopHandler(void);
@@ -47,6 +53,9 @@ class TelemetryController
   std::map<TelemetryEvent, _telem_event_t> _eventMap;
   uint64_t _eventCount;
   uint64_t _lastTransmissionMillis = 0;
+  // First event the previous batch had no room for; the next batch starts
+  // with it (see loopHandler)
+  TelemetryEvent _resumeEvent = static_cast<TelemetryEvent>(0);
 };
 
 #endif  // MATLAB_SIM

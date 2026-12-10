@@ -16,6 +16,7 @@
 #include "BatteryController.h"
 #include "Constants.h"
 #include "ExtendedKalmanFilter.h"
+#include "GPSLocalFrame.h"
 #include "GPSQuickStartupController.h"
 #include "GPSService.h"
 #include "IMU.h"
@@ -126,6 +127,31 @@ static bool _magSampleFresh = false;
 static GPSQuickStartupController *_gpsQuickStartupController = nullptr;
 static GPSService *_gpsService = nullptr;
 
+// --- GPS -> EKF fusion state ---
+// Origin + lat/lon -> world-frame-meters conversion (calibrated C matrix)
+static GPSLocalFrame _gpsLocalFrame(WORLD_FRAME_YAW_OFFSET_DEG, WORLD_FRAME_MIRRORED);
+// Fusion sample staged by the GPS callback (same loop task - no locking),
+// consumed once per fresh sample in _receivedIMUUpdate
+static bool _gpsFusionSampleFresh = false;
+static float _gpsFusionX = 0.0f, _gpsFusionY = 0.0f;
+static float _gpsFusionVX = 0.0f, _gpsFusionVY = 0.0f;
+static float _gpsFusionHdop = 99.9f;
+static float _gpsFusionSpeed = 0.0f;
+static uint32_t _lastAcceptedGpsPosUpdateMs = 0;
+static bool _gpsVelGateOpen = false;
+
+static constexpr float GPS_ORIGIN_MAX_HDOP = 2.5f;
+static constexpr uint8_t GPS_ORIGIN_MIN_SATS = 6;
+static constexpr float GPS_VEL_FUSION_MIN_SPEED_M_S = 0.7f;
+static constexpr int ZUPT_INTERVAL_IMU_CYCLES = 100;  // 10 Hz at the 1 kHz IMU rate
+
+// --- Flight mode & estimate health ---
+static FlightMode _requestedFlightMode = FlightModeStabilize;
+static FlightMode _activeFlightMode = FlightModeStabilize;
+static bool _estimateHealthy = false;
+static uint32_t _healthyRawSinceMs = 0;  // 0 = predicate not currently true
+static uint32_t _softFailSinceMs = 0;    // 0 = no soft failure in progress
+
 MotorMagCompensationHandler *_motorMagCompensationHandler;
 
 motor_outputs_t _mostRecentMotorValues = {};
@@ -137,6 +163,14 @@ uint64_t _initialMicros = 0;
 
 static QuadcopterController *_controller;
 static DebugHelper *_helper;
+
+// Mode-aware throttle-stick interpretation. Defined below (they depend on
+// _controllerValues), forward-declared here because the IMU callback's
+// on-ground check runs earlier in the file.
+static bool _throttleStickCommandsThrust(void);
+static bool _throttleDemandIsIdle(void);
+static bool _altitudeEstimateHealthy(void);
+static void _armProcedure(bool arm);
 
 // When we start recording debug data, we want the LED to flash blue
 // for RECORD_DEBUG_DATA_LED_FLASH_INTERVAL_MILLIS. This lets us align
@@ -265,7 +299,10 @@ static void _gotMagUpdate(mag_update_t update)
   }
 
   if (_motorMagCompensationHandler->isCalibrating) {
-    _motorMagCompensationHandler->updateMagValue(update);
+    // Feed the same post-soft/hard-iron values the compensation is later
+    // applied to - offsets measured on raw values would be wrong by the
+    // soft-iron transform when subtracted from corrected values
+    _motorMagCompensationHandler->updateMagValue(_magValues);
   } else if (_completedFirstArm && _mostRecentMotorValues[0] > 0 && _motorMagCompensationHandler->isCalibrated) {
     _magValues = _motorMagCompensationHandler->applyMagneticMotorCompensation(_magValues, _mostRecentMotorValues);
     _helper->magValuesPostMotorMagCompCalibration[0] = _magValues.x;
@@ -303,6 +340,7 @@ static void initController()
 {
   delete _controller;
   _controller = new QuadcopterController(_helper, micros());
+  _controller->setArmed(_armed);
 }
 
 static void _setupMagnetometerCalibrator(void)
@@ -344,6 +382,10 @@ static void _handleMagnetometerCalibration(CalibrationResponse response)
             "soft iron matrix: %s",
             _magCalibrator->getHardIronOffset().description().c_str(),
             _magCalibrator->getSoftIronMatrix().description().c_str());
+        // The motor-interference table was measured through the previous
+        // soft/hard-iron correction and no longer matches the new one
+        _motorMagCompensationHandler->invalidateCalibration();
+        LOG_INFO("New compass calibration invalidated the motor-mag compensation table - re-run Calibrate Mag-Motor");
         _bluetoothController.sendCalibrationUpdate(CalibrationType::Magnetometer, CalibrationRequest::Complete);
       });
       break;
@@ -364,11 +406,10 @@ static void _beginMagneticMotorInterferenceCalibration(void)
         "not armed");
     _bluetoothController.sendCalibrationUpdate(
         CalibrationType::MagnetometerMotorsCompensation,
-        CalibrationRequest::Failed);
+        CalibrationRequest::NotArmed);
     return;
   }
   _motorDebugEnabled = true;
-  _compass->setCalibrationOffsets({0.0f, 0.0f, 0.0f});
   _motorMagCompensationHandler->beginCalibration(
       [&](motor_outputs_t outputs) {
         LOG_INFO(
@@ -384,6 +425,16 @@ static void _beginMagneticMotorInterferenceCalibration(void)
       [&](bool success) {
         // completion callback
         _motorDebugEnabled = false;
+        // Don't leave the last step's full-throttle values behind for the
+        // next motor-debug session
+        for (int i = 0; i < NUM_MOTORS; i++) {
+          _motorDebugValues[i] = 1000.0f;
+        }
+        updateMotors({1000.0f, 1000.0f, 1000.0f, 1000.0f});
+        // The automated ramp is over - always leave the quad disarmed. The
+        // main loop's arm-change check picks this up and sends the
+        // ArmStatusChange telemetry that keeps the app's arm UI in sync.
+        _armProcedure(false);
         if (!success) {
           LOG_ERROR(
               "Failed to complete magnetometer motors compensation "
@@ -507,16 +558,81 @@ static bool _computeLevelTrimMatrix(
 }
 
 static float _heightMetersRangefinderEstimate = 0.0f;
-static uint64_t _previousMicros = 0;
+// 32-bit like micros() itself, so the difference below stays correct when
+// micros() wraps (every 71.6 minutes of uptime)
+static uint32_t _previousMicros = 0;
 static bool _receivedFirstImuUpdate = false;
 static bool _computedEuler = false;
 
 static uint64_t _imuUpdateCounter = 0;
 
+// Largest IMU sample interval fed to the EKF since the last EKFHealthStatus
+// report - makes main-loop stalls visible in flight
+static float _maxImuDtSecondsSinceReport = 0.0f;
+
+// EKF health counters for the app (1 Hz from loop(), plus immediately when the
+// filter had to recover). The EKF's gates and recoveries only matter in the
+// air, where serial logging is useless.
+static void _emitEkfHealthStatus()
+{
+  const auto &diag = _extendedKalmanFilter.getDiagnostics();
+  struct __attribute__((packed))
+  {
+    uint32_t stateResets;
+    uint32_t rejectedInputs;
+    uint32_t longDtPredicts;
+    uint32_t accelVibrationSkips;
+    uint32_t accelNormSkips;
+    uint32_t magStrengthRejects;
+    uint32_t magInnovationRejects;
+    uint32_t magRealigns;
+    uint32_t baroRejects;
+    uint32_t rangeRejects;
+    uint32_t rangeReanchors;
+    float maxImuDtMs;
+    uint8_t flags;
+    // Appended after the flags byte, so that the first 49 bytes keep the
+    // layout an older app build reads
+    uint32_t baroReanchors;
+    uint32_t yawHolds;
+    uint32_t magForcedFusions;
+  } payload;
+  // The app reads this layout by offset (QuadStatus.swift, EKFHealthStatus)
+  static_assert(sizeof(payload) == 61, "EKFHealthStatus payload layout changed: update TelemetryEvent.h and the app");
+  payload.stateResets = diag.state_resets;
+  payload.rejectedInputs = diag.rejected_inputs;
+  payload.longDtPredicts = diag.long_dt_predicts;
+  payload.accelVibrationSkips = diag.accel_vibration_skips;
+  payload.accelNormSkips = diag.accel_norm_skips;
+  payload.magStrengthRejects = diag.mag_strength_rejects;
+  payload.magInnovationRejects = diag.mag_innovation_rejects;
+  payload.magRealigns = diag.mag_realigns;
+  payload.baroRejects = diag.baro_rejects;
+  payload.rangeRejects = diag.range_rejects;
+  payload.rangeReanchors = diag.range_reanchors;
+  payload.maxImuDtMs = _maxImuDtSecondsSinceReport * 1000.0f;
+  uint8_t flags = 0;
+  if (_extendedKalmanFilter.isYawAligned()) flags |= EKFHealthFlagYawAligned;
+  if (diag.mag_reject_streak > 0) flags |= EKFHealthFlagMagRejecting;
+  if (_extendedKalmanFilter.isMagGateForcedOpen()) flags |= EKFHealthFlagMagForced;
+  if (diag.range_reject_streak > 0) flags |= EKFHealthFlagRangeRejecting;
+  if (diag.baro_reject_streak > 0) flags |= EKFHealthFlagBaroRejecting;
+  payload.flags = flags;
+  payload.baroReanchors = diag.baro_reanchors;
+  payload.yawHolds = diag.yaw_holds;
+  payload.magForcedFusions = diag.mag_forced_fusions;
+  _telemetryController->updateTelemetryEvent(TelemetryEvent::EKFHealthStatus, &payload, sizeof(payload));
+  _maxImuDtSecondsSinceReport = 0.0f;
+}
+
 static void _receivedIMUUpdate(imu_update_t update)
 {
-  const float deltaTimeSeconds = (float)(micros() - _previousMicros) / 1000000.0f;
-  _previousMicros = micros();
+  // The first sample has no predecessor: give it the nominal 1 kHz interval
+  // instead of the time since boot (which the EKF would count as a loop stall)
+  const uint32_t nowMicros = micros();
+  const float deltaTimeSeconds =
+      _receivedFirstImuUpdate ? (float)(uint32_t)(nowMicros - _previousMicros) / 1000000.0f : 0.001f;
+  _previousMicros = nowMicros;
   _receivedFirstImuUpdate = true;
 
   Vector3f gyroscope = {update.gyro_x, update.gyro_y, update.gyro_z};
@@ -527,8 +643,12 @@ static void _receivedIMUUpdate(imu_update_t update)
   accelerometer = _applyMisalignment(accelerometer, _misalignmentMatrix);
   mag = _applyMisalignment(mag, _misalignmentMatrix);
 
+  // Fed unconditionally (not just pre-calibration): the ZUPT on-ground check
+  // reads isInMotion in flight, and a stale boot-time value would clamp
+  // velocity to zero while the drone is hand-carried with throttle down
+  _motionDetector.imuUpdate(update, micros());
+
   if (!_imu->completedQuickCalibration) {
-    _motionDetector.imuUpdate(update, micros());
     // Accumulate the resting gravity direction (only over a contiguous
     // still-and-upright window) for the level trim computed below
     if (!_motionDetector.isInMotion && _motionDetector.isUpright) {
@@ -604,6 +724,10 @@ static void _receivedIMUUpdate(imu_update_t update)
   gyroscope = _applyMisalignment(gyroscope, _levelTrimMatrix);
   accelerometer = _applyMisalignment(accelerometer, _levelTrimMatrix);
 
+  if (deltaTimeSeconds > _maxImuDtSecondsSinceReport) {
+    _maxImuDtSecondsSinceReport = deltaTimeSeconds;
+  }
+
   _extendedKalmanFilter.predict(
       gyroscope.x,
       gyroscope.y,
@@ -627,13 +751,36 @@ static void _receivedIMUUpdate(imu_update_t update)
     // NaN means the rangefinder has no valid reading right now (out of range,
     // bad signal, excessive tilt) and the barometer is the sole altitude source
     if (std::isfinite(_heightMetersRangefinderEstimate)) {
-      _extendedKalmanFilter.updateRangefinder(_heightMetersRangefinderEstimate);
+      const uint32_t heldBackBefore = _extendedKalmanFilter.getDiagnostics().range_rejects;
+      const uint32_t altitudeSetsBefore = _extendedKalmanFilter.getDiagnostics().range_reanchors;
+      const bool fused = _extendedKalmanFilter.updateRangefinder(_heightMetersRangefinderEstimate);
+      const bool altitudeSet = _extendedKalmanFilter.getDiagnostics().range_reanchors != altitudeSetsBefore;
+      const bool heldBack = _extendedKalmanFilter.getDiagnostics().range_rejects != heldBackBefore;
+      if (_controller != NULL) {
+        // When the reading jumps, the EKF holds the sample back, or it SETS
+        // the altitude from it (a change of level under the vehicle, or the
+        // rangefinder coming back after a dropout). Either way the altitude
+        // estimate is then not evidence of where the ground is - it may read
+        // "low and not moving" with the vehicle in the air - so the landing
+        // detector is told what became of every sample: it stays off after a
+        // jump, and after the altitude was set until later samples have
+        // confirmed the new level.
+        _controller->noteRangefinderSample(micros(), fused, heldBack, altitudeSet);
+      }
     }
   }
 
   if (_magSampleFresh) {
     _magSampleFresh = false;
-    _extendedKalmanFilter.updateMagnetometer(_magValues.x, _magValues.y, _magValues.z);
+    // Motor current distorts the compass field, so the EKF is told whether the
+    // motors are commanded off: disarmed and not in motor-debug mode. (That is
+    // the commanded state, not a measurement.) It decides one thing. A sample
+    // whose field strength is off is not fused, and after 10 s of those the
+    // EKF accepts the new strength either way; but it sets yaw straight from
+    // the compass only if the motors were off for all of that time. Otherwise
+    // yaw is pulled there gradually, like any other compass correction.
+    const bool motorsStopped = !_armed && !_motorDebugEnabled;
+    _extendedKalmanFilter.updateMagnetometer(_magValues.x, _magValues.y, _magValues.z, motorsStopped);
   }
 
   // NOTE: Due to all the matrix allocations, we cannot combine this with
@@ -643,19 +790,141 @@ static void _receivedIMUUpdate(imu_update_t update)
       accelerometer.y * STANDARD_GRAVITY,
       accelerometer.z * STANDARD_GRAVITY);
 
+  // GPS position/velocity fusion (sample staged by the GPS callback, which
+  // runs on this same loop task - no locking needed)
+  if (_gpsFusionSampleFresh) {
+    _gpsFusionSampleFresh = false;
+    if (_extendedKalmanFilter.updateGPSPosition(_gpsFusionX, _gpsFusionY, _gpsFusionHdop)) {
+      _lastAcceptedGpsPosUpdateMs = millis();
+    }
+    // RMC course is garbage at walking-pace speeds and below - fuse velocity
+    // only when moving; hover velocity observability comes via position
+    _gpsVelGateOpen = _gpsFusionSpeed >= GPS_VEL_FUSION_MIN_SPEED_M_S;
+    if (_gpsVelGateOpen) {
+      const float velSigma = MAX(0.3f, 0.1f * _gpsFusionHdop);
+      _extendedKalmanFilter.updateGPSVelocity(_gpsFusionVX, _gpsFusionVY, velSigma);
+    }
+  }
+
+  // ZUPT: while on the ground, pin horizontal velocity at 10 Hz so drift
+  // stays bounded even with no GPS. Throttle-cut alone is wrong while being
+  // hand-carried; stillness alone is wrong at a perfect hover - require both.
+  {
+    static int zuptCycleCounter = 0;
+    const bool onGround = (_throttleDemandIsIdle() || !_armed) && !_motionDetector.isInMotion;
+    if (onGround) {
+      if (++zuptCycleCounter >= ZUPT_INTERVAL_IMU_CYCLES) {
+        zuptCycleCounter = 0;
+        _extendedKalmanFilter.updateZeroHorizontalVelocity();
+      }
+    } else {
+      zuptCycleCounter = 0;
+    }
+  }
+
+  // The EKF restores itself when its state goes invalid; that must never
+  // happen silently, so report it as soon as the counter moves instead of
+  // waiting for the 1 Hz report. At most ten of these a second: a fault that
+  // recurs on every cycle must not load this 1 kHz callback. (The filter logs
+  // recoveries itself: the first three, then every power of two.)
+  {
+    static uint32_t lastReportedEkfStateResets = 0;
+    static uint32_t lastImmediateReportMillis = 0;
+    const uint32_t ekfStateResets = _extendedKalmanFilter.getDiagnostics().state_resets;
+    const uint32_t nowMillis = millis();
+    if (ekfStateResets != lastReportedEkfStateResets && (uint32_t)(nowMillis - lastImmediateReportMillis) >= 100) {
+      lastReportedEkfStateResets = ekfStateResets;
+      lastImmediateReportMillis = nowMillis;
+      _emitEkfHealthStatus();
+    }
+  }
+
   const auto ekfAttitudeQuaternion = _extendedKalmanFilter.getAttitudeQuaternion();
   const auto ekfYawPitchRoll = _extendedKalmanFilter.getYawPitchRollDegrees();
   auto ekfAltitude = MAX(_extendedKalmanFilter.getAltitude(), 0.0f);
   auto ekfVerticalVelocity = _extendedKalmanFilter.getVerticalVelocity();
 
+  // The EKF can change its yaw estimate in a step that is not rotation: it
+  // SETS yaw from the compass (normally once, with the first compass sample
+  // after boot - but that sample may only come after arming), and a recovery
+  // from an invalid state puts back an earlier state or, at worst, starts the
+  // attitude again. The heading the yaw loop is holding then steps by up to
+  // 180 degrees while the vehicle has not turned at all, and the setpoint has
+  // to take the same step or the yaw loop answers it with a spin. Whenever
+  // one of the two counters has moved since the last cycle, the setpoint is
+  // shifted by the whole change of the yaw estimate over that cycle. (Taken
+  // over the cycle rather than around the compass update, so that a recovery
+  // which undoes an alignment undoes its shift as well. The cycle's own
+  // rotation is in that difference too: a fraction of a degree, unless the
+  // loop stalled in just that cycle - then the heading that is held ends up
+  // off by what the vehicle turned during the stall.)
+  {
+    static bool haveLastCycle = false;
+    static float yawOfLastCycleDegrees = 0.0f;
+    static uint32_t yawAlignmentsSeen = 0;
+    static uint32_t stateResetsSeen = 0;
+    const uint32_t yawAlignments = _extendedKalmanFilter.getDiagnostics().mag_realigns;
+    const uint32_t stateResets = _extendedKalmanFilter.getDiagnostics().state_resets;
+    const float yawNowDegrees = ekfYawPitchRoll(0, 0);
+    if (haveLastCycle && (yawAlignments != yawAlignmentsSeen || stateResets != stateResetsSeen) &&
+        _controller != NULL) {
+      _controller->shiftYawSetpoint(yawNowDegrees - yawOfLastCycleDegrees);
+    }
+    // A recovery also means that altitude and vertical velocity are an
+    // earlier state's or, at worst, start again from zero: not something to
+    // detect a landing from (see the rangefinder update above)
+    if (haveLastCycle && stateResets != stateResetsSeen && _controller != NULL) {
+      _controller->holdOffLandingDetection(micros(), LANDING_DETECT_HOLDOFF_SECONDS);
+    }
+    haveLastCycle = true;
+    yawOfLastCycleDegrees = yawNowDegrees;
+    yawAlignmentsSeen = yawAlignments;
+    stateResetsSeen = stateResets;
+  }
+
   _euler = {.yaw = ekfYawPitchRoll(0, 0), .pitch = ekfYawPitchRoll(1, 0), .roll = ekfYawPitchRoll(2, 0)};
+
+  const auto ekfHorizontalPosition = _extendedKalmanFilter.getHorizontalPosition();
+  const auto ekfHorizontalVelocity = _extendedKalmanFilter.getHorizontalVelocity();
 
   _imuValues = {
       .gyroOutput = {gyroscope.z, gyroscope.y,  gyroscope.x},
       .yawPitchRollDegrees = {_euler.yaw,  _euler.pitch, _euler.roll},
       .altitudeMeters = ekfAltitude,
       .verticalVelocityMetersPerSec = ekfVerticalVelocity,
+      .horizontalPositionMeters = {ekfHorizontalPosition(0, 0), ekfHorizontalPosition(1, 0)},
+      .horizontalVelocityMetersPerSec = {ekfHorizontalVelocity(0, 0), ekfHorizontalVelocity(1, 0)},
   };
+
+  // 5 Hz horizontal-estimate telemetry for the iOS app. Hand-rolled timing:
+  // EXECUTE_PERIODIC is a macro, and the struct's commas would be parsed as
+  // macro arguments
+  static uint64_t lastHorizEstimateTelemMillis = 0;
+  const uint64_t nowMillisForHorizTelem = millis();
+  if (nowMillisForHorizTelem - lastHorizEstimateTelemMillis >= 200) {
+    lastHorizEstimateTelemMillis = nowMillisForHorizTelem;
+    const auto &P = _extendedKalmanFilter.getCovariance();
+    struct __attribute__((packed)) horiz_estimate_telem_t
+    {
+      float px;
+      float py;
+      float vx;
+      float vy;
+      float posStd;
+      float velStd;
+    };
+    horiz_estimate_telem_t horizPayload;
+    horizPayload.px = ekfHorizontalPosition(0, 0);
+    horizPayload.py = ekfHorizontalPosition(1, 0);
+    horizPayload.vx = ekfHorizontalVelocity(0, 0);
+    horizPayload.vy = ekfHorizontalVelocity(1, 0);
+    horizPayload.posStd = sqrtf(MAX(P(PN_IDX, PN_IDX), P(PE_IDX, PE_IDX)));
+    horizPayload.velStd = sqrtf(MAX(P(VN_IDX, VN_IDX), P(VE_IDX, VE_IDX)));
+    _telemetryController->updateTelemetryEvent(
+        TelemetryEvent::EKFHorizontalEstimate,
+        &horizPayload,
+        sizeof(horizPayload));
+  }
 
   _vl53Manager.updatedAttitude(_euler);
 
@@ -704,10 +973,236 @@ static void _receivedIMUUpdate(imu_update_t update)
         &ekfVerticalVelocity,
         sizeof(float));
     _imuUpdateCounter = 0;
+    // loopTask stack headroom: the 14-state EKF's matrix temporaries are the
+    // deepest frames on this task; flag if the margin ever gets thin
+    const UBaseType_t stackHighWaterWords = uxTaskGetStackHighWaterMark(nullptr);
+    const uint32_t stackHeadroomBytes = (uint32_t)stackHighWaterWords * sizeof(StackType_t);
+    if (stackHeadroomBytes < 4096) {
+      LOG_WARN("loopTask stack headroom LOW: %lu bytes", (unsigned long)stackHeadroomBytes);
+    } else {
+      LOG_INFO_PERIODIC_MILLIS(10000, "loopTask stack headroom: %lu bytes", (unsigned long)stackHeadroomBytes);
+    }
   });
 }
 
-static void _armProcedure(bool arm) { _armed = arm; }
+static void _armProcedure(bool arm)
+{
+  _armed = arm;
+  if (_controller != NULL) {
+    _controller->setArmed(arm);
+  }
+}
+
+// --- GPS estimate health + flight mode arbitration ---
+
+// The throttle stick means two different things depending on the active mode,
+// so every "is the pilot commanding thrust / are we on the ground" check has
+// to be asked mode-aware. In Stabilize the stick IS the thrust command and
+// the bottom of its travel means idle. In Alt-Hold / GPS the stick is a climb
+// RATE command that rests at center (hover), so stick position says nothing
+// about being grounded - the controller's vertical state machine does.
+
+// Has the pilot actively commanded thrust/climb? Latches the flight loop on
+// (and only ever transitions the vehicle out of its grounded state); it must
+// be answerable from stick input alone, because the controller cannot reach
+// its Airborne state until the flight loop is running.
+static bool _throttleStickCommandsThrust(void)
+{
+  if (!_armed) {
+    return false;
+  }
+  if (_activeFlightMode == FlightModeStabilize) {
+    return _controllerValues.leftStickInput.y > DIRECT_THROTTLE_ACTIVE_THRESHOLD;
+  }
+  return normalizeVerticalStickInput(_controllerValues.leftStickInput.y) > TAKEOFF_CLIMB_STICK_THRESHOLD;
+}
+
+// Should the motors be held at idle right now? Used after calculateOutputs()
+// has run, so the vertical state machine's answer is current.
+static bool _throttleDemandIsIdle(void)
+{
+  if (!_armed) {
+    return true;
+  }
+  if (_activeFlightMode == FlightModeStabilize) {
+    return _controllerValues.leftStickInput.y <= DIRECT_THROTTLE_ACTIVE_THRESHOLD;
+  }
+  return _controller == NULL || _controller->verticalState() == VerticalState::Landed;
+}
+
+// Alt-Hold needs a usable altitude/vertical-velocity estimate; GPS mode needs
+// that too, since it runs the same vertical loop underneath.
+static bool _altitudeEstimateHealthy(void)
+{
+  return _receivedAltitudeUpdate && std::isfinite(_imuValues.altitudeMeters) &&
+         std::isfinite(_imuValues.verticalVelocityMetersPerSec);
+}
+
+static const char *_flightModeName(FlightMode mode)
+{
+  switch (mode) {
+    case FlightModeGPS:
+      return "GPS";
+    case FlightModeAltitudeHold:
+      return "Alt-Hold";
+    default:
+      return "Stabilize";
+  }
+}
+
+static void _emitFlightModeStatus()
+{
+  struct __attribute__((packed))
+  {
+    uint8_t activeMode;
+    uint8_t requestedMode;
+    uint8_t flags;
+    uint8_t consecutiveRejects;
+  } payload;
+  payload.activeMode = (uint8_t)_activeFlightMode;
+  payload.requestedMode = (uint8_t)_requestedFlightMode;
+  uint8_t flags = 0;
+  if (_estimateHealthy) flags |= FlightModeFlagEstimateHealthy;
+  if (_gpsLocalFrame.hasOrigin()) flags |= FlightModeFlagOriginSet;
+  if (_lastAcceptedGpsPosUpdateMs != 0 && millis() - _lastAcceptedGpsPosUpdateMs < 1000) {
+    flags |= FlightModeFlagGpsFresh;
+  }
+  if (_gpsVelGateOpen) flags |= FlightModeFlagVelGateOpen;
+  if (_altitudeEstimateHealthy()) flags |= FlightModeFlagAltitudeHealthy;
+  if (_controller != NULL && _controller->verticalState() == VerticalState::Airborne) {
+    flags |= FlightModeFlagVerticalAirborne;
+  }
+  payload.flags = flags;
+  const int rejects = _extendedKalmanFilter.consecutiveGpsRejects();
+  payload.consecutiveRejects = (uint8_t)MIN(rejects, 255);
+  _telemetryController->updateTelemetryEvent(TelemetryEvent::FlightModeStatus, &payload, sizeof(payload));
+}
+
+// Alt-Hold / GPS vertical loop state, at 5 Hz while an assisted mode is
+// active. The altitude loops can only be exercised airborne, where serial
+// logging is useless - this is the only way to see what the loop is doing.
+static void _emitAltitudeHoldState()
+{
+  if (_activeFlightMode == FlightModeStabilize || _controller == NULL) {
+    return;
+  }
+  struct __attribute__((packed))
+  {
+    float targetAltitudeMeters;
+    float altitudeMeters;
+    float climbCommandMetersPerSec;
+    float verticalVelocityMetersPerSec;
+    float hoverThrottle;
+    float baseThrottle;
+    uint8_t flags;
+  } payload;
+  payload.targetAltitudeMeters = (float)_controller->altitudeTargetMeters();
+  payload.altitudeMeters = (float)_imuValues.altitudeMeters;
+  payload.climbCommandMetersPerSec = (float)_controller->lastClimbCommandMetersPerSec();
+  payload.verticalVelocityMetersPerSec = (float)_imuValues.verticalVelocityMetersPerSec;
+  payload.hoverThrottle = (float)_controller->hoverThrottle();
+  payload.baseThrottle = (float)_controller->lastBaseThrottle();
+  uint8_t flags = 0;
+  if (_controller->verticalState() == VerticalState::Airborne) flags |= AltitudeHoldFlagAirborne;
+  if (_controller->hasAltitudeTarget()) flags |= AltitudeHoldFlagTargetValid;
+  if (_controller->landingDetectionHeldOff(micros())) flags |= AltitudeHoldFlagLandingDetectionOff;
+  payload.flags = flags;
+  _telemetryController->updateTelemetryEvent(TelemetryEvent::AltitudeHoldState, &payload, sizeof(payload));
+}
+
+// Runs at ~10 Hz from loop(). Health requires the predicate to hold for 2s
+// before granting (no flapping); hard failures demote immediately, soft
+// failures after 0.5s. GPS mode is only active while healthy - otherwise the
+// vehicle flies Stabilize regardless of the requested mode.
+static void _updateFlightModeAndHealth()
+{
+  const uint32_t nowMs = millis();
+  const auto &P = _extendedKalmanFilter.getCovariance();
+  const int rejects = _extendedKalmanFilter.consecutiveGpsRejects();
+  const bool gpsFresh = _lastAcceptedGpsPosUpdateMs != 0 && (nowMs - _lastAcceptedGpsPosUpdateMs) < 1000;
+
+  const bool healthyRaw = _gpsLocalFrame.hasOrigin() && gpsFresh &&               //
+                          P(PN_IDX, PN_IDX) < 25.0f && P(PE_IDX, PE_IDX) < 25.0f  // sigma_pos < 5 m
+                          && P(VN_IDX, VN_IDX) < 1.0f && P(VE_IDX, VE_IDX) < 1.0f  // sigma_vel < 1 m/s
+                          && rejects < 10;
+
+  const bool gpsVeryStale = _lastAcceptedGpsPosUpdateMs == 0 || (nowMs - _lastAcceptedGpsPosUpdateMs) > 2000;
+  const bool hardFail = gpsVeryStale || P(VN_IDX, VN_IDX) > 4.0f || P(VE_IDX, VE_IDX) > 4.0f || rejects >= 20;
+
+  if (!healthyRaw) {
+    _healthyRawSinceMs = 0;
+  } else if (_healthyRawSinceMs == 0) {
+    _healthyRawSinceMs = nowMs;
+  }
+
+  if (_estimateHealthy) {
+    if (hardFail) {
+      _estimateHealthy = false;
+      _softFailSinceMs = 0;
+      LOG_WARN("GPS estimate UNHEALTHY (hard failure: stale=%d, rejects=%d)", (int)gpsVeryStale, rejects);
+    } else if (!healthyRaw) {
+      if (_softFailSinceMs == 0) _softFailSinceMs = nowMs;
+      if (nowMs - _softFailSinceMs > 500) {
+        _estimateHealthy = false;
+        _softFailSinceMs = 0;
+        LOG_WARN("GPS estimate UNHEALTHY (sustained soft failure)");
+      }
+    } else {
+      _softFailSinceMs = 0;
+    }
+  } else {
+    _softFailSinceMs = 0;
+    if (_healthyRawSinceMs != 0 && nowMs - _healthyRawSinceMs > 2000) {
+      _estimateHealthy = true;
+      LOG_INFO("GPS estimate HEALTHY (sigma_pos %.1f m, sigma_vel %.2f m/s)",
+               sqrtf(P(PN_IDX, PN_IDX)),
+               sqrtf(P(VN_IDX, VN_IDX)));
+    }
+  }
+
+  // Mode arbitration, degrading one step at a time rather than dropping
+  // straight to Stabilize: GPS -> Alt-Hold keeps the throttle stick's meaning
+  // (centered = hold altitude) intact, which matters because the app's stick
+  // layout follows the REQUESTED mode.
+  const bool altHealthy = _altitudeEstimateHealthy();
+
+  // 1 Hz trace of every arbitration input. The transition log below only fires
+  // on a CHANGE, which tells us nothing when the question is why a requested
+  // mode is never granted in the first place.
+  LOG_INFO_PERIODIC_MILLIS(
+      1000,
+      "Mode arb: req=%d active=%d | altHealthy=%d (baroSeen=%d alt=%.2f vv=%.2f) gpsHealthy=%d emergency=%d "
+      "vertState=%d",
+      (int)_requestedFlightMode,
+      (int)_activeFlightMode,
+      (int)altHealthy,
+      (int)_receivedAltitudeUpdate,
+      _imuValues.altitudeMeters,
+      _imuValues.verticalVelocityMetersPerSec,
+      (int)_estimateHealthy,
+      (int)_enteredEmergencyMode,
+      _controller != NULL ? (int)_controller->verticalState() : -1);
+
+  FlightMode newActive = FlightModeStabilize;
+  if (!_enteredEmergencyMode) {
+    if (_requestedFlightMode == FlightModeGPS && _estimateHealthy && altHealthy) {
+      newActive = FlightModeGPS;
+    } else if (_requestedFlightMode != FlightModeStabilize && altHealthy) {
+      newActive = FlightModeAltitudeHold;
+    }
+  }
+  if (newActive != _activeFlightMode) {
+    _activeFlightMode = newActive;
+    LOG_INFO(
+        "Flight mode: active=%s (requested=%s, gpsHealthy=%d, altHealthy=%d)",
+        _flightModeName(_activeFlightMode),
+        _flightModeName(_requestedFlightMode),
+        (int)_estimateHealthy,
+        (int)altHealthy);
+    _bluetoothController.notifyActiveFlightMode(_activeFlightMode);
+    _emitFlightModeStatus();  // immediate app notification on any transition
+  }
+}
 
 static uint64_t _firstStageSetupCompletionTimeMillis = 0;
 
@@ -749,6 +1244,12 @@ void setup()
   _bluetoothController.setArmStatusUpdateHandler([&](bool armStatus) { _armProcedure(armStatus); });
 
   _bluetoothController.setResetStatusUpdateHandler([&]() { _resetFlag = true; });
+  _bluetoothController.setFlightModeUpdateHandler([&](FlightMode mode) {
+    _requestedFlightMode = mode;
+    // Arbitration (health gating) happens in _updateFlightModeAndHealth();
+    // emit immediately so the app sees requested-vs-active without delay
+    _emitFlightModeStatus();
+  });
 
   _bluetoothController.setMotorDebugEnabledUpdateHandler([&](bool motorDebug) { _motorDebugEnabled = motorDebug; });
 
@@ -839,19 +1340,83 @@ void setup()
     static uint32_t lastGPSLogMs = 0;
     uint32_t currentMs = millis();
 
-    // Log GPS status periodically (every 5 seconds)
-    if (currentMs - lastGPSLogMs > 5000) {
+    // Count RMC-commit callbacks so the 1 Hz log proves the 10 Hz rate config
+    // took effect (and that per-sentence update flags behave)
+    static uint32_t rmcUpdatesInWindow = 0;
+    if (fix.velocity_updated) {
+      rmcUpdatesInWindow++;
+    }
+
+    // 1 Hz bench log: rate + velocity source data for fusion verification
+    if (currentMs - lastGPSLogMs > 1000) {
       lastGPSLogMs = currentMs;
       if (fix.position_valid) {
         LOG_INFO(
-            "GPS Fix: Lat=%.6f, Lon=%.6f, Alt=%.1fm, Sats=%d, HDOP=%.1f",
+            "GPS Fix: Lat=%.6f, Lon=%.6f, Alt=%.1fm, Sats=%d, HDOP=%.1f, speed=%.2fm/s, course=%.1fdeg, rmc/s=%u",
             fix.latitude,
             fix.longitude,
             fix.altitude,
             fix.satellites,
-            fix.hdop);
+            fix.hdop,
+            fix.speed,
+            fix.course,
+            (unsigned)rmcUpdatesInWindow);
       } else {
-        LOG_INFO("GPS Status: No fix, Sats=%d, HDOP=%.1f", fix.satellites, fix.hdop);
+        LOG_INFO(
+            "GPS Status: No fix, Sats=%d, HDOP=%.1f, rmc/s=%u",
+            fix.satellites,
+            fix.hdop,
+            (unsigned)rmcUpdatesInWindow);
+      }
+      rmcUpdatesInWindow = 0;
+    }
+
+    // GPS -> EKF fusion staging. Only RMC-commit fixes (velocity_updated)
+    // are staged: RMC and GGA both fire this callback each epoch, and fusing
+    // both would double-count the same position measurement.
+    if (fix.velocity_updated && fix.position_valid) {
+      if (!_gpsLocalFrame.hasOrigin()) {
+        if (fix.hdop <= GPS_ORIGIN_MAX_HDOP && fix.satellites >= GPS_ORIGIN_MIN_SATS) {
+          // Session origin: captured ONCE - re-capturing later would teleport
+          // the estimate underneath a position-hold controller
+          _gpsLocalFrame.setOrigin(fix.latitude, fix.longitude);
+          _extendedKalmanFilter.resetHorizontalStates();
+          LOG_INFO(
+              "GPS origin captured: %.6f, %.6f (HDOP %.1f, %d sats)",
+              fix.latitude,
+              fix.longitude,
+              fix.hdop,
+              fix.satellites);
+        }
+      } else {
+        _gpsLocalFrame.positionWorld(fix.latitude, fix.longitude, _gpsFusionX, _gpsFusionY);
+        _gpsLocalFrame.velocityWorld(fix.speed, fix.course, _gpsFusionVX, _gpsFusionVY);
+        _gpsFusionHdop = fix.hdop;
+        _gpsFusionSpeed = fix.speed;
+        _gpsFusionSampleFresh = true;
+
+        // Frame-alignment cross-check: while moving, the angle between the
+        // converted GPS velocity and the EKF velocity estimates any residual
+        // WORLD_FRAME_YAW_OFFSET_DEG error (see Constants.h calibration)
+        if (fix.speed > 1.5f) {
+          auto vEst = _extendedKalmanFilter.getHorizontalVelocity();
+          const float dot = _gpsFusionVX * vEst(0, 0) + _gpsFusionVY * vEst(1, 0);
+          const float cross = _gpsFusionVX * vEst(1, 0) - _gpsFusionVY * vEst(0, 0);
+          const float angleDeg = atan2f(cross, dot) * (180.0f / (float)M_PI);
+          static float angleEma = 0.0f;
+          angleEma += 0.1f * (angleDeg - angleEma);
+          LOG_INFO_PERIODIC_MILLIS(
+              2000,
+              "Frame cross-check: GPS-vs-EKF velocity angle %.1f deg (ema %.1f)",
+              angleDeg,
+              angleEma);
+          if (fabsf(angleEma) > 20.0f) {
+            LOG_WARN_PERIODIC_MILLIS(
+                5000,
+                "World-frame misalignment suspected (ema %.1f deg) - re-run the yaw calibration in Constants.h",
+                angleEma);
+          }
+        }
       }
     }
 
@@ -1104,6 +1669,13 @@ void loop()
     _telemetryController->updateTelemetryEvent(TelemetryEvent::DeviceStatusUpdate, &deviceStatus, sizeof(deviceStatus));
   }
 
+  // GPS-estimate health + flight-mode arbitration at ~10 Hz, status telemetry
+  // refresh at 1 Hz (transitions also emit immediately)
+  EXECUTE_PERIODIC(100, { _updateFlightModeAndHealth(); });
+  EXECUTE_PERIODIC(1000, { _emitFlightModeStatus(); });
+  EXECUTE_PERIODIC(200, { _emitAltitudeHoldState(); });
+  EXECUTE_PERIODIC(1000, { _emitEkfHealthStatus(); });
+
   _telemetryController->loopHandler();
   _compass->loopHandler();
   _bluetoothController.loopHandler();
@@ -1168,7 +1740,7 @@ void loop()
 
   updateClientTelemetryIfNeeded();
 
-  if (!_startMonitoringPid && _controllerValues.leftStickInput.y > 20.0f) {
+  if (!_startMonitoringPid && _throttleStickCommandsThrust()) {
     _startMonitoringPid = true;
   }
 
@@ -1212,7 +1784,7 @@ void loop()
     // Bluetooth has been disconnected for too long while armed - enter
     // emergency mode
     _enteredEmergencyMode = true;
-    _armed = false;
+    _armProcedure(false);
     _updateArmStatus();
     LOG_ERROR("ENTERED EMERGENCY MODE due to Bluetooth disconnection timeout");
   }
@@ -1223,7 +1795,7 @@ void loop()
     // The drone has entered into an unacceptable orientation - this kills
     // the motors
     _enteredEmergencyMode = true;
-    _armed = false;
+    _armProcedure(false);
     _updateArmStatus();
     LOG_ERROR("ENTERED EMERGENCY MODE, killing motors: pitch = %f, roll = %f", _euler.pitch, _euler.roll);
   }
@@ -1251,17 +1823,22 @@ void loop()
 
   // Fresh PID state at every liftoff: error integrated while sitting on the
   // ground (or garbage from a stale yaw setpoint) would otherwise kick the
-  // vehicle sideways the moment it becomes airborne
+  // vehicle sideways the moment it becomes airborne.
+  //
+  // Stabilize only. In the assisted modes the equivalent reset is owned by the
+  // controller's Landed -> Airborne transition: calling reset() from out here
+  // would drive the vertical state back to Landed and undo the very takeoff
+  // that triggered it.
   static bool throttleActive = false;
-  const bool throttleNowActive = _controllerValues.leftStickInput.y >= 20.0f;
-  if (throttleNowActive && !throttleActive) {
+  const bool throttleNowActive = _controllerValues.leftStickInput.y > DIRECT_THROTTLE_ACTIVE_THRESHOLD;
+  if (throttleNowActive && !throttleActive && _activeFlightMode == FlightModeStabilize) {
     LOG_INFO("Throttle activated - resetting flight PID state");
     _controller->reset();
   }
   throttleActive = throttleNowActive;
 
   static bool beganRun = false;
-  if (!beganRun && _controllerValues.leftStickInput.y < 20.0f) {
+  if (!beganRun && !_throttleStickCommandsThrust()) {
     if (_recordDebugData) {
       _helper->saveValues(micros());
     }
@@ -1271,11 +1848,17 @@ void loop()
   }
 
   motor_outputs_t outputs =
-      _controller->calculateOutputs(_pidPreferences->gains, _imuValues, _controllerValues, micros(), _recordDebugData);
+      _controller->calculateOutputs(
+          _pidPreferences->gains,
+          _imuValues,
+          _controllerValues,
+          micros(),
+          _recordDebugData,
+          _activeFlightMode);
 
   _previousMotorOutputs = outputs;
 
-  if (_controllerValues.leftStickInput.y < 20) {
+  if (_throttleDemandIsIdle()) {
     motor_outputs_t motors = {1000.0f, 1000.0f, 1000.0f, 1000.0f};
     updateMotors(motors);
   } else {

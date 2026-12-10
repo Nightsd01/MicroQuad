@@ -40,6 +40,15 @@ class PIDController
   // vehicle sideways the moment it becomes airborne.
   void reset();
 
+  // Seeds the integral term (clamped to the usual limit). Used for bumpless
+  // handover: a loop taking over an axis mid-flight can start from the output
+  // the previous loop was already producing instead of snapping to zero.
+  void primeIntegral(double integral);
+
+  // Current integral accumulator. Exposed so a caller can migrate steady-state
+  // effort out of the integrator and into a feedforward term.
+  double integral() const { return _integral; }
+
  private:
   DebugHelper *_helper;
   double _previousError;
